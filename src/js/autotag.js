@@ -153,6 +153,10 @@ export function evaluate(frames, opts = {}) {
   const segs = [];
   let segStart = 0, quietFrom = -1;
   for (let i = 0; i < n; i++) {
+    if (i > 0 && frames[i].t - frames[i - 1].t > 30) {   // hier wurde eine Pause weggeschnitten
+      segs.push([segStart, quietFrom >= 0 ? Math.max(segStart, quietFrom - 1) : i - 1]);
+      segStart = i; quietFrom = -1;
+    }
     if (still(i)) { if (quietFrom < 0) quietFrom = i; }
     else {
       if (quietFrom >= 0 && frames[i].t - frames[quietFrom].t >= 120) {
@@ -265,7 +269,8 @@ export function evaluate(frames, opts = {}) {
 
 // ------------------------------------------------------------------ Bilder aus dem Video holen (Browser)
 // Holt nacheinander kleine Bilder per Springen im Video. Funktioniert am PC und auf dem iPad.
-export async function* grabFrames(url, { start = 0, end = Infinity, step = STEP, signal } = {}) {
+// ranges = Teile, die angesehen werden sollen (ohne weggeschnittene Bereiche); ohne Angabe das ganze Video
+export async function* grabFrames(url, { ranges = null, step = STEP, signal } = {}) {
   const v = document.createElement('video');
   v.muted = true; v.preload = 'auto'; v.playsInline = true; v.crossOrigin = 'anonymous';   // sonst darf TAGGO die Bilder am PC nicht auslesen
   v.src = url;
@@ -275,9 +280,10 @@ export async function* grabFrames(url, { start = 0, end = Infinity, step = STEP,
   });
   const c = document.createElement('canvas'); c.width = FW; c.height = FH;
   const g = c.getContext('2d', { willReadFrequently: true });
-  const stop = Math.min(end, v.duration || 0);
+  const stop = v.duration || 0;
+  const list = (ranges && ranges.length ? ranges : [{ s: 0, e: stop }]).map((r) => ({ s: Math.max(0, r.s), e: Math.min(stop, r.e) }));
   try {
-    for (let t = start; t < stop; t += step) {
+    for (const r of list) for (let t = r.s; t < r.e; t += step) {
       if (signal && signal.aborted) return;
       await new Promise((res) => {
         let done = false;

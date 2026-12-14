@@ -376,3 +376,24 @@ body.lic-body { display: flex; align-items: center; justify-content: center; use
 .auto-prog .fill { height: 100%; width: 0; background: linear-gradient(90deg, var(--orange), #ffb066); border-radius: 6px; transition: width .3s; }
 .auto-prog .info { grid-column: 1 / -1; font-size: 12px; color: var(--muted); }
 body.picking-color .stage { cursor: crosshair; }
+
+/* ---------- Video zuschneiden ---------- */
+.trim-dlg { display: flex; flex-direction: column; gap: 10px; width: 100%; }
+.trim-dlg p { margin: 0; }
+.trim-video { width: 100%; max-height: 46vh; background: #000; border-radius: 8px; }
+.trim-ctrl { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.trim-time { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12.5px; margin-left: 6px; }
+.trim-strip { position: relative; height: 58px; margin: 6px 18px; border-radius: 8px; background: #0c0e12; cursor: pointer; touch-action: none; user-select: none; }
+.trim-thumbs { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 8px; }
+.trim-layer { position: absolute; inset: 0; }
+.trim-cut { position: absolute; top: 0; bottom: 0; background: rgba(0,0,0,.62); }
+.trim-cut.mid { background: repeating-linear-gradient(135deg, rgba(0,0,0,.72) 0 6px, rgba(0,0,0,.5) 6px 12px); border-top: 3px solid #f1c40f; border-bottom: 3px solid #f1c40f; box-sizing: border-box; }
+.trim-frame { position: absolute; top: -3px; bottom: -3px; border: 3px solid #f1c40f; border-left-width: 0; border-right-width: 0; box-sizing: border-box; pointer-events: none; }
+.trim-h { position: absolute; top: -3px; bottom: -3px; width: 16px; background: #f1c40f; cursor: ew-resize; pointer-events: auto; touch-action: none; display: flex; align-items: center; justify-content: center; }
+.trim-h::after { content: ''; width: 3px; height: 40%; border-radius: 2px; background: rgba(0,0,0,.55); }
+.trim-h.l { left: -16px; border-radius: 6px 0 0 6px; }
+.trim-h.r { right: -16px; border-radius: 0 6px 6px 0; }
+.trim-h.ml { left: -8px; width: 12px; border-radius: 4px; }
+.trim-h.mr { right: -8px; width: 12px; border-radius: 4px; }
+.trim-x { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 22px; height: 22px; border-radius: 50%; border: 0; background: #f1c40f; color: #111; font-weight: 700; cursor: pointer; padding: 0; line-height: 22px; font-size: 12px; }
+.trim-head { position: absolute; top: -6px; bottom: -6px; width: 3px; margin-left: -1.5px; background: #fff; border-radius: 2px; box-shadow: 0 0 4px rgba(0,0,0,.8); pointer-events: none; }

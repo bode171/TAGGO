@@ -25,7 +25,13 @@ export class Timeline {
 
   range() {
     const d = this.o.getDuration() || 1;
-    if (!this.view) return { start: 0, end: d };
+    if (!this.view) {
+      // zugeschnittenes Video: zeigt nur den Spielbereich (Warm-up und Ehrung bleiben draußen)
+      const cuts = this.o.getCuts ? this.o.getCuts() : [];
+      let start = 0, end = d;
+      for (const c of cuts) { if (c.s <= 0.05) start = Math.max(start, c.e); if (c.e >= d - 0.05) end = Math.min(end, c.s); }
+      return end - start > 1 ? { start, end } : { start: 0, end: d };
+    }
     return { start: clamp(this.view.start, 0, d), end: clamp(this.view.end, 0, d) };
   }
 
@@ -141,6 +147,21 @@ export class Timeline {
         const xt = this.xOf(ev.t, W);
         if (xt >= x1 && xt <= x2) { c.fillStyle = 'rgba(0,0,0,0.55)'; c.fillRect(xt - 0.5, y, 1.5, h); }
         this.hits.push({ x1, x2, y1: y, y2: y + h, id: ev.id });
+      }
+
+      // weggeschnittene Teile (Pausen) abgedunkelt und schraffiert
+      for (const cu of (this.o.getCuts ? this.o.getCuts() : [])) {
+        if (cu.e < r.start || cu.s > r.end) continue;
+        const x1 = Math.max(LABEL_W, this.xOf(cu.s, W)), x2 = Math.min(W, this.xOf(cu.e, W));
+        if (x2 - x1 < 1) continue;
+        c.save();
+        c.fillStyle = 'rgba(0,0,0,0.55)';
+        c.fillRect(x1, RULER_H, x2 - x1, H - RULER_H);
+        c.beginPath(); c.rect(x1, RULER_H, x2 - x1, H - RULER_H); c.clip();
+        c.strokeStyle = 'rgba(255,255,255,0.12)'; c.lineWidth = 1;
+        for (let x = x1 - H; x < x2; x += 8) { c.beginPath(); c.moveTo(x, H); c.lineTo(x + H, RULER_H); c.stroke(); }
+        if (x2 - x1 > 60) { c.fillStyle = 'rgba(255,255,255,0.6)'; c.fillText('✂ ausgeblendet', x1 + 6, RULER_H + 10); }
+        c.restore();
       }
 
       // Zeichnungs-Marker

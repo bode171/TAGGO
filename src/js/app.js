@@ -9,6 +9,7 @@ import { initStats, buildCsv, buildReportHtml } from './stats.js';
 import { initPanelEditor } from './panels.js';
 import { initPresent } from './present.js';
 import { createAnalyzer, evaluate, grabFrames, sampleColor, STEP } from './autotag.js';
+import { openTrimEditor, cutAt, keptRanges, normCuts } from './trim.js';
 
 const api = window.rp;
 const WEB = !!api.web; // true = läuft als Web-App (iPad/Android), nicht als Windows-Programm
@@ -50,6 +51,7 @@ function openModal(node, { wide = false } = {}) {
   const m = $('#modal');
   m.innerHTML = '';
   m.style.minWidth = wide ? '640px' : '';
+  m.style.width = ''; m.style.maxWidth = '';
   m.appendChild(node);
   $('#modalBack').classList.remove('hidden');
   const f = m.querySelector('input[type=text]');
@@ -267,9 +269,40 @@ async function addVideos(paths) {
   }
   saveProject();
   refreshVideoSelect();
-  await loadVideo(firstId);
+  const ok = await loadVideo(firstId);
   refreshAnalyse();
+  // Ein einzelnes Spielvideo: gleich anbieten, Warm-up und Ehrung wegzuschneiden
+  if (ok && paths.length === 1 && (vidById(firstId)?.duration || 0) > 120) openTrim(vidById(firstId), true);
 }
+
+// ------------------------------------------------------------------ Zuschneiden
+async function openTrim(v = currentVideo(), first = false) {
+  if (!v || S.missing) { toast('Bitte zuerst ein Video laden.'); return; }
+  pause();
+  const cuts = await openTrimEditor({ v, url: await api.fileUrl(v.path), openModal, closeModal, first });
+  if (!cuts) return;
+  v.cuts = cuts;
+  saveProject();
+  timeline.resetZoom();
+  if (v.id === S.videoId) {
+    const c = cutAt(v.cuts, video.currentTime || 0);
+    if (c) seek(c.e >= duration() - 0.1 ? Math.max(0, c.s - 0.1) : c.e);
+  }
+  renderVideoInfo();
+  toast(cuts.length ? '✂ Zugeschnitten – ausgeblendete Teile werden übersprungen. Das Original bleibt unverändert.' : 'Nichts weggeschnitten – das ganze Video wird gezeigt.');
+}
+$('#btnTrim').addEventListener('click', () => openTrim());
+const cutsOf = (v) => (v && v.cuts && v.cuts.length ? v.cuts : null);
+// Beim Abspielen über weggeschnittene Teile springen (auch über timeupdate, falls die Anzeige gerade nicht neu zeichnet)
+function skipCut() {
+  const v = currentVideo();
+  if (!v || video.paused || S.playing || !cutsOf(v)) return;
+  const c = cutAt(v.cuts, video.currentTime || 0);
+  if (!c) return;
+  if (c.e >= duration() - 0.1) { video.pause(); toast('Ende des zugeschnittenen Spiels'); }
+  else { video.currentTime = c.e; lastT = c.e; }
+}
+video.addEventListener('timeupdate', skipCut);
 
 function waitLoaded() {
   return new Promise((resolve) => {
@@ -309,6 +342,8 @@ async function loadVideo(id) {
   video.playbackRate = +$('#speedSelect').value;
   const ok = await waitLoaded();
   video.playbackRate = +$('#speedSelect').value;
+  const c0 = cutAt(cutsOf(v), 0);
+  if (ok && c0) { video.currentTime = c0.e; lastT = c0.e; }
   renderVideoInfo();
   timeline.resetZoom();
   return ok;
@@ -322,7 +357,8 @@ function showStageMsg(html) {
 
 function renderVideoInfo() {
   const v = currentVideo();
-  $('#videoInfo').textContent = v ? `${v.width ? v.width + '×' + v.height + ' · ' : ''}${v.fps} fps · ${fmtTime(v.duration || duration(), false)}` : '';
+  const kept = v && cutsOf(v) ? keptRanges(v.cuts, v.duration || duration()).reduce((a, r) => a + r.e - r.s, 0) : 0;
+  $('#videoInfo').textContent = v ? `${v.width ? v.width + '×' + v.height + ' · ' : ''}${v.fps} fps · ${fmtTime(v.duration || duration(), false)}${kept ? ' · ✂ ' + fmtTime(kept, false) : ''}` : '';
 }
 
 video.addEventListener('error', () => {
@@ -407,6 +443,8 @@ stage.addEventListener('drop', async (e) => {
 function play() {
   if (!currentVideo() || S.missing) return;
   clearTimeout(S.holdTimer);
+  const c = !S.playing && cutAt(cutsOf(currentVideo()), video.currentTime || 0);
+  if (c && c.e < duration() - 0.1) { video.currentTime = c.e; lastT = c.e; }
   video.play().catch(() => {});
 }
 function pause() { clearTimeout(S.holdTimer); video.pause(); }
@@ -1121,6 +1159,7 @@ const timeline = new Timeline($('#timeline'), {
   getMarks: () => annsFor(S.videoId).map((a) => a.t),
   getResume: () => (S.reviewing && S.project?.resume?.videoId === S.videoId ? S.project.resume.t : null),
   getSelectedId: () => S.selectedId,
+  getCuts: () => cutsOf(currentVideo()) || [],
   onSeek: (t) => { pause(); seek(t); },
   onSelectEvent: (id) => { selectEvent(id, true); }
 });
@@ -1620,6 +1659,7 @@ let lastLabel = '';
 function tick() {
   const t = video.currentTime || 0;
   const v = currentVideo();
+  skipCut();
   if (v && !video.paused) {
     // Bei Zeichnungen anhalten
     if (S.holdDraw && t > lastT && t - lastT < 1.5) {
@@ -1769,6 +1809,7 @@ $('#btnHelp').addEventListener('click', async () => {
     ['Vergleich', '▶︎ Beide starten = beide Videos gleichzeitig, ⟲ Startpunkte = beide zurück auf den Startpunkt'],
     ['⚙ Einstellungen', 'Hell oder Dunkel, Lizenz anzeigen und ändern'],
     ['Textfeld', 'Werkzeug T: ins Video klicken = neues Textfeld, auf ein Textfeld klicken = bearbeiten'],
+    ['✂ Zuschneiden', 'Gelbe Griffe am Bildstreifen an Spielbeginn und -ende ziehen (Warm-up, Ehrung weg). „Pause hier wegschneiden“ für Drittelpausen. Original bleibt unverändert'],
     ['✨ Auto-Tag', 'TAGGO taggt selbst: offensiv/defensiv, Bullys, Tor-Vorschläge. ✨-Filter zeigt nur diese Clips, 🗑 löscht alle angezeigten (Strg+Z = zurück). „Vor-/Nachlauf …“ beim Clip ändert alle Clips dieses Tags'],
     ['Follow ⌖', 'Video anhalten, Spieler antippen (oder Rahmen ziehen), Nummer/Farbe wählen. Mehrere: „+ Weiterer Spieler“, dann Verfolgen starten (Enter). Kreuz daneben = Spieler oben wählen und antippen. Esc = fertig'],
     ['Panel-Tasten', 'Jeder Tag-Button kann eine eigene Taste haben (Tag-Panels → Bearbeiten). Panel-Tasten haben Vorrang.']
@@ -1927,9 +1968,12 @@ async function runAutoTag(v, st) {
   let lastEval = 0, error = null;
   try {
     const url = await api.fileUrl(v.path);
-    for await (const fr of grabFrames(url, { step: STEP, signal: ctl.signal })) {
+    const ranges = cutsOf(v) ? keptRanges(v.cuts, dur) : [{ s: 0, e: dur }];
+    const total = ranges.reduce((a, r) => a + r.e - r.s, 0) || dur;
+    const doneBefore = (t) => ranges.reduce((a, r) => a + Math.max(0, Math.min(t, r.e) - r.s), 0);
+    for await (const fr of grabFrames(url, { ranges, step: STEP, signal: ctl.signal })) {
       az.push(fr.t, fr.data);
-      const p = fr.t / (fr.duration || dur);
+      const p = doneBefore(fr.t) / total;
       const el2 = (performance.now() - t0) / 1000;
       const rest = p > 0.02 ? Math.max(0, el2 / p - el2) : 0;
       const restTxt = p > 0.02 ? (rest > 90 ? `noch ca. ${Math.round(rest / 60)} Min` : `noch ca. ${Math.max(5, Math.round(rest / 5) * 5)} s`) : 'Restzeit wird berechnet …';

@@ -114,6 +114,11 @@ Auch sie startet nur mit einem Key – derselbe Keygen, dieselben Keys, ebenfall
 - **Rücksprung-Marker (↩):** Wer beim Taggen zwischendurch einen Clip anschaut, landet mit **R** oder dem grünen Knopf **↩ 25:43** wieder an der Stelle, wo er war.
   TAGGO merkt sich die Stelle automatisch, sobald ein Clip angeklickt wird. Mit 📍 (Umschalt + R) lässt sich der Marker auch selbst setzen.
   Der Marker ist in der Zeitleiste grün zu sehen und bleibt im Projekt gespeichert.
+- **✂ Zuschneiden:** Nach dem Hinzufügen eines Videos (oder oben über **✂ Zuschneiden**) öffnet sich ein Fenster wie in Apple „Fotos“:
+  Die **gelben Griffe** am Bildstreifen an Spielbeginn und Spielende ziehen – Warm-up und Ehrung werden ausgeblendet.
+  Drittelpausen: an die Stelle tippen, **„Pause hier wegschneiden“** und mit den Griffen anpassen (✕ = Pause doch behalten).
+  Die Originaldatei bleibt unverändert. Beim Abspielen springt TAGGO über die ausgeblendeten Teile, die Zeitleiste zeigt nur das Spiel,
+  und Auto-Tag sieht sich nur die behaltenen Teile an (schneller).
 - **✨ Auto-Tag (Beta):** Oben neben „Video hinzufügen“. Trikotfarbe des eigenen Teams wählen (am besten im Video antippen),
   auswählen, was gesucht wird: **offensiv/defensiv**, **Bullys** (mit Ort: Mitte, Angriffs-/Verteidigungsdrittel, neutrale Zone)
   und **Tor/Gegentor**. TAGGO sieht sich dann das ganze Video an (am PC ca. 5–15 Minuten pro Spiel). Unten läuft ein Balken mit
