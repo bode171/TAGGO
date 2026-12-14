@@ -54,7 +54,7 @@ export function buildCsv(ctx, evs) {
   const lines = [head.concat(groups).map(q).join(';')];
   evs.forEach((e, i) => {
     const v = ctx.vidById(e.videoId);
-    const row = [i + 1, v ? v.name : '', e.label, fmtTime(e.t), fmtTime(e.start), fmtTime(e.end), num(e.end - e.start),
+    const row = [e.no || i + 1, v ? v.name : '', e.label, fmtTime(e.t), fmtTime(e.start), fmtTime(e.end), num(e.end - e.start),
       (e.desc || []).map(ctx.descKey).join(', '), e.note || '', e.fav ? 'ja' : ''];
     for (const g of groups) row.push((e.desc || []).filter((d) => d.g === g).map((d) => d.v).join(', '));
     lines.push(row.map((x, j) => (j === 0 || j === 6 ? x : q(x))).join(';'));
@@ -78,7 +78,7 @@ export function buildReportHtml(ctx, evs, subtitle) {
   }).join('');
   const list = evs.map((e, i) => {
     const v = ctx.vidById(e.videoId);
-    return `<tr><td>${i + 1}</td><td><span class="dot" style="background:${esc(e.color)}"></span>${esc(e.label)}</td><td>${esc(fmtTime(e.t, false))}</td><td>${esc(fmtDur(e.end - e.start))}</td><td>${esc((e.desc || []).map((d) => d.v).join(', '))}</td><td>${esc(e.note || '')}</td>${p.videos.length > 1 ? `<td>${esc(v ? v.name : '')}</td>` : ''}</tr>`;
+    return `<tr><td>${e.no || i + 1}</td><td><span class="dot" style="background:${esc(e.color)}"></span>${esc(e.label)}</td><td>${esc(fmtTime(e.t, false))}</td><td>${esc(fmtDur(e.end - e.start))}</td><td>${esc((e.desc || []).map((d) => d.v).join(', '))}</td><td>${esc(e.note || '')}</td>${p.videos.length > 1 ? `<td>${esc(v ? v.name : '')}</td>` : ''}</tr>`;
   }).join('');
   return `<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><title>${esc(p.name)}</title><style>
     body{font-family:"Segoe UI",Arial,sans-serif;color:#1b1f26;margin:0;font-size:11pt}

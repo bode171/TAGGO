@@ -119,6 +119,10 @@ Auch sie startet nur mit einem Key – derselbe Keygen, dieselben Keys, ebenfall
   Drittelpausen: an die Stelle tippen, **„Pause hier wegschneiden“** und mit den Griffen anpassen (✕ = Pause doch behalten).
   Die Originaldatei bleibt unverändert. Beim Abspielen springt TAGGO über die ausgeblendeten Teile, die Zeitleiste zeigt nur das Spiel,
   und Auto-Tag sieht sich nur die behaltenen Teile an (schneller).
+- **☑ Auswahl (Clips frei zusammenstellen):** Jeder Clip hat eine feste **Nr.** (steht in der Clip-Liste, ändert sich nicht, wenn andere Clips gelöscht werden).
+  Über **☑ Auswahl** Nummern eintippen, z. B. `2, 3, 5, 11, 104-107`, oder auf **„Alle Clips von …“** tippen: alle Tore, alle Bullys,
+  alle Clips von Spieler #4, Favoriten oder die gerade gefilterten Clips (z. B. Filter „Tor“ + „#4“ = nur die Tore von #4). Nochmal tippen nimmt sie wieder heraus.
+  Dann **„Als ein Video“** (zusammengeschnitten), **„Einzeln speichern“** oder **▶︎ Abspielen**. Auf dem iPad öffnet sich danach das Teilen-Fenster.
 - **✨ Auto-Tag (Beta):** Oben neben „Video hinzufügen“. Trikotfarbe des eigenen Teams wählen (am besten im Video antippen),
   auswählen, was gesucht wird: **offensiv/defensiv**, **Bullys** (mit Ort: Mitte, Angriffs-/Verteidigungsdrittel, neutrale Zone)
   und **Tor/Gegentor**. TAGGO sieht sich dann das ganze Video an (am PC ca. 5–15 Minuten pro Spiel). Unten läuft ein Balken mit

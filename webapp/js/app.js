@@ -10,6 +10,7 @@ import { initPanelEditor } from './panels.js';
 import { initPresent } from './present.js';
 import { createAnalyzer, evaluate, grabFrames, sampleColor, STEP } from './autotag.js';
 import { openTrimEditor, cutAt, keptRanges, normCuts } from './trim.js';
+import { ensureNos, openPicker } from './pick.js';
 
 const api = window.rp;
 const WEB = !!api.web; // true = läuft als Web-App (iPad/Android), nicht als Windows-Programm
@@ -1370,6 +1371,7 @@ $('#btnDelShown').addEventListener('click', async () => {
 
 function renderClipList() {
   const list = $('#clipList');
+  if (ensureNos(S.project)) saveProject();
   const evs = filteredEvents();
   $('#clipCount').textContent = `(${evs.length}${evs.length !== (S.project?.events.length || 0) ? ' von ' + S.project.events.length : ''})`;
   const f = S.filter;
@@ -1390,7 +1392,7 @@ function renderClipList() {
       el('div', {}, [
         el('div', { class: 't1' }, [e.auto ? el('span', { class: 'auto', title: 'Automatisch erzeugt', text: '✨' }) : null, e.label + (e.open ? ' (läuft …)' : ''),
           e.check ? el('span', { class: 'check', title: 'Von TAGGO vermutet – bitte kurz prüfen', text: 'Vorschlag' }) : null]),
-        el('div', { class: 't2', text: `${multiVid ? 'Video ' + vidIdx + ' · ' : ''}${fmtTime(e.t, false)} · ${fmtDur(e.end - e.start)}${e.note ? ' · ✎ ' + e.note : ''}` }),
+        el('div', { class: 't2', text: `Nr. ${e.no} · ${multiVid ? 'Video ' + vidIdx + ' · ' : ''}${fmtTime(e.t, false)} · ${fmtDur(e.end - e.start)}${e.note ? ' · ✎ ' + e.note : ''}` }),
         (e.desc || []).length ? el('div', { class: 'tags' }, e.desc.map((d) => el('span', { text: d.v, title: d.g }))) : null
       ]),
       el('div', { class: 'acts' }, [
@@ -1466,9 +1468,24 @@ $('#btnExportMenu').addEventListener('click', (e) => { e.stopPropagation(); $('#
 document.addEventListener('click', () => $('#exportMenu').classList.add('hidden'));
 $$('#exportMenu button').forEach((b) => b.addEventListener('click', () => doExport(b.dataset.exp)));
 
-async function doExport(kind) {
+// Clips frei auswählen (Nummern, Häkchen, „Alle Clips von …“) → Video, einzelne Dateien oder Playlist
+S.picked = new Set();
+$('#btnPick').addEventListener('click', async () => {
+  if (!S.project) return;
+  ensureNos(S.project);
+  const f = S.filter;
+  const r = await openPicker({
+    events: S.project.events, videos: S.project.videos, shown: filteredEvents(),
+    filterActive: !!(f.tag || f.desc || f.video || f.fav || f.auto), picked: S.picked, openModal, closeModal
+  });
+  if (!r) return;
+  if (r.action === 'play') { const ids = r.events.map((e) => e.id); playClip(ids[0], ids); }
+  else doExport(r.action, r.events);
+});
+
+async function doExport(kind, chosen = null) {
   $('#exportMenu').classList.add('hidden');
-  const evs = filteredEvents().filter((e) => !e.open);
+  const evs = (chosen || filteredEvents()).filter((e) => !e.open);
   if (!evs.length) { toast('Keine Clips zum Exportieren (Filter prüfen).'); return; }
   if (kind === 'csv') {
     const r = await api.saveText({ defaultName: S.project.name + ' Clips', ext: 'csv', content: buildCsv(ctx, evs), bom: true });
@@ -1506,7 +1523,7 @@ async function doExport(kind) {
     }
     clips.push({ ...extra,
       path: v.path, hasAudio: !!v.hasAudio, start: e.start, end: e.end,
-      label: `${e.label}${desc ? ' ' + desc : ''} ${fmtTime(e.t, false).replace(/:/g, '-')}`,
+      label: `${e.no ? 'Nr' + String(e.no).padStart(3, '0') + ' ' : ''}${e.label}${desc ? ' ' + desc : ''} ${fmtTime(e.t, false).replace(/:/g, '-')}`,
       titlePng: title ? makeOverlay(dims, null, title) : null,
       drawings, hold: opts.hold
     });
@@ -1809,6 +1826,7 @@ $('#btnHelp').addEventListener('click', async () => {
     ['Vergleich', '▶︎ Beide starten = beide Videos gleichzeitig, ⟲ Startpunkte = beide zurück auf den Startpunkt'],
     ['⚙ Einstellungen', 'Hell oder Dunkel, Lizenz anzeigen und ändern'],
     ['Textfeld', 'Werkzeug T: ins Video klicken = neues Textfeld, auf ein Textfeld klicken = bearbeiten'],
+    ['☑ Auswahl', 'Clips frei zusammenstellen: Nummern eintippen (z. B. 2, 3, 5, 104-107) oder „Alle Clips von …“ (alle Tore, Spieler #4 …) – dann als ein Video, einzeln oder als Playlist'],
     ['✂ Zuschneiden', 'Gelbe Griffe am Bildstreifen an Spielbeginn und -ende ziehen (Warm-up, Ehrung weg). „Pause hier wegschneiden“ für Drittelpausen. Original bleibt unverändert'],
     ['✨ Auto-Tag', 'TAGGO taggt selbst: offensiv/defensiv, Bullys, Tor-Vorschläge. ✨-Filter zeigt nur diese Clips, 🗑 löscht alle angezeigten (Strg+Z = zurück). „Vor-/Nachlauf …“ beim Clip ändert alle Clips dieses Tags'],
     ['Follow ⌖', 'Video anhalten, Spieler antippen (oder Rahmen ziehen), Nummer/Farbe wählen. Mehrere: „+ Weiterer Spieler“, dann Verfolgen starten (Enter). Kreuz daneben = Spieler oben wählen und antippen. Esc = fertig'],
