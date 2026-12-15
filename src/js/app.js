@@ -1,7 +1,7 @@
 // TAGGO – Hauptlogik der Oberfläche
 import { $, $$, uid, esc, fmtTime, fmtDur, debounce, clamp, el, textOn, PALETTE, keyLabel, deepClone } from './util.js';
 import { defaultPanels, goaliePanel } from './defaults.js';
-import { loadPose, poseReady, detectPose, drawPose, addTrail, poseToShapes, resetPose, setPoseTarget } from './pose.js';
+import { loadPose, poseReady, detectPose, drawPose, addTrail, poseToShapes, resetPose, detectInBox, poseBox, smoothPose, goalieParts } from './pose.js';
 import { Drawer, drawShapes, videoRect } from './draw.js';
 import { Tracker, drawTracks, trackVisible, trackAt, hitTrack, trimTrack, trackEnd } from './follow.js';
 import { Timeline } from './timeline.js';
@@ -501,7 +501,7 @@ function toggleFull() {
   else $('.stage-wrap').requestFullscreen().catch(() => {});
 }
 stage.addEventListener('click', (e) => {
-  if (PZ.ateClick) { PZ.ateClick = false; return; }     // Klick hat eine Person fürs Skelett gewählt
+  if (PZ.ateClick) { PZ.ateClick = false; return; }     // Klick hat beim Skelett markiert
   if (drawer.tool !== 'none') return;
   if (e.target.closest('button') || !currentVideo()) return;
   togglePlay();
@@ -667,23 +667,120 @@ $('#drawDash').addEventListener('click', (e) => { drawer.dash = !drawer.dash; e.
 // ------------------------------------------------------------------ Skelett (Körperhaltung, Frontansicht)
 const poseCanvas = $('#poseCanvas');
 const pctx = poseCanvas.getContext('2d');
-const PZ = { picking: false, on: false, lastT: -1, retry: 0, retryT: -1, poses: [], trails: new Map(), opts: { goalie: true, gloves: true, shoulders: true, trails: false }, key: '' };
+// Skelett. Torwart markieren: Rahmen ziehen, dann (freiwillig) Kopf, Fanghand, Stockhand antippen.
+// Rahmen und Teile werden mit der Follow-Verfolgung festgehalten; das Skelett wird nur im Rahmen gesucht.
+const PZ = { on: false, lastT: -1, retry: 0, retryT: -1, poses: [], trails: new Map(), opts: { goalie: true, gloves: true, shoulders: true, trails: false }, key: '',
+  mark: null, box: null, parts: {}, lost: new Set(), trk: null, trkT: -1, drag: null, prev: null, miss: 0, ateClick: false };
+const PART_STEPS = [['head', 'Kopf (Helm)'], ['gL', 'Fanghand'], ['gR', 'Stockhand']];
 function renderPoseBar() {
   const bar = $('#poseBar');
   bar.classList.toggle('hidden', !PZ.on);
   if (!PZ.on) return;
   bar.innerHTML = '';
   const opt = (key, text, title) => el('button', { class: 'btn small' + (PZ.opts[key] ? ' primary' : ''), text, title, onclick: () => { PZ.opts[key] = !PZ.opts[key]; if (key === 'trails') PZ.trails.clear(); PZ.key = ''; renderPoseBar(); poseTick(true); } });
+  if (PZ.mark) {
+    // geführte Schritte beim Markieren
+    const i = PART_STEPS.findIndex(([k]) => k === PZ.mark);
+    bar.append(el('span', { class: 'small', html: PZ.mark === 'box'
+      ? '<b>Schritt 1:</b> Mit gedrückter Maus einen <b>Rahmen um den Torwart</b> ziehen (etwas größer als er selbst).'
+      : `<b>Schritt ${i + 2}:</b> <b>${PART_STEPS[i][1]}</b> antippen – oder überspringen.` }));
+    if (PZ.mark !== 'box') bar.append(el('button', { class: 'btn small', text: 'Überspringen', onclick: () => nextPart() }));
+    bar.append(el('button', { class: 'btn small ghost', text: '✕ Abbrechen', onclick: () => { PZ.mark = null; renderPoseBar(); poseTick(true); } }));
+    return;
+  }
   bar.append(
-    el('span', { class: 'small', text: PZ.poses.length ? '🦴 Skelett' : '🦴 Keine Person erkannt' }),
-    el('button', { class: 'btn small' + (PZ.picking ? ' primary' : ''), text: PZ.picking ? '👆 Jetzt Person antippen …' : '👆 Person wählen', title: 'Torwart im Video antippen – TAGGO bleibt bei ihm (z. B. wenn ein Trainer größer im Bild steht)', onclick: () => { PZ.picking = !PZ.picking; renderPoseBar(); } }),
+    el('span', { class: 'small', text: PZ.box ? (PZ.poses.length ? '🦴 Torwart markiert' : '🦴 Torwart markiert – Skelett gerade unsicher') : (PZ.poses.length ? '🦴 Skelett' : '🦴 Keine Person erkannt') }),
+    el('button', { class: 'btn small' + (PZ.box ? '' : ' primary'), text: PZ.box ? '▭ Neu markieren' : '▭ Torwart markieren', title: 'Rahmen um den Torwart ziehen, dann Kopf und Handschuhe antippen – TAGGO verfolgt ihn und sucht das Skelett nur dort', onclick: () => { video.pause(); PZ.mark = 'box'; renderPoseBar(); } }),
+    PZ.box ? el('button', { class: 'btn small ghost', text: '✕ Markierung', title: 'Markierung entfernen', onclick: () => { clearPoseMark(); renderPoseBar(); poseTick(true); } }) : '',
     opt('goalie', '🥅 Torwart', 'Kopf, Schultern, Handschuhe und Schienen als Formen zeigen'),
-    opt('gloves', 'Handschuhe', 'Linie zwischen den Handgelenken mit Winkel – sind die Handschuhe auf einer Höhe?'),
-    opt('shoulders', 'Schultern', 'Linie zwischen den Schultern mit Winkel'),
+    opt('gloves', 'Handschuhe', 'Linie zwischen den Handschuhen – grün = gerade, gelb = etwas schief, rot = schief'),
+    opt('shoulders', 'Schultern', 'Linie zwischen den Schultern – grün = gerade'),
     opt('trails', 'Spuren', 'Bewegungsablauf von Händen und Füßen der letzten 3 Sekunden'),
     el('button', { class: 'btn small', text: '📌 Als Zeichnung', title: 'Das Skelett an dieser Stelle als Zeichnung speichern (wird mit dem Clip gezeigt und exportiert)', onclick: poseToDrawing }),
     el('button', { class: 'btn small ghost', text: '✕', title: 'Skelett ausschalten', onclick: () => togglePose(false) })
   );
+}
+function clearPoseMark() { PZ.mark = null; PZ.box = null; PZ.parts = {}; PZ.lost.clear(); PZ.trk = null; PZ.prev = null; PZ.poses = []; PZ.key = ''; resetPose(); }
+function nextPart() {
+  const i = PART_STEPS.findIndex(([k]) => k === PZ.mark);
+  PZ.mark = i >= 0 && i < PART_STEPS.length - 1 ? PART_STEPS[i + 1][0] : null;
+  PZ.key = ''; PZ.lastT = -1;
+  renderPoseBar(); poseTick(true);
+}
+// Maßstab für Kopf und Handschuhe ohne erkannte Schultern: etwa die halbe Rahmenbreite (in Bildhöhen)
+const boxUnit = () => PZ.box ? 0.45 * PZ.box.w * (video.videoWidth || 16) / (video.videoHeight || 9) : 0.12;
+function partsNow() {
+  if (!PZ.box) return null;
+  const o = { unit: boxUnit() };
+  for (const [k] of PART_STEPS) if (PZ.parts[k] && !PZ.lost.has(k)) o[k] = PZ.parts[k];
+  return o;
+}
+// Ein markiertes Teil neu auf die Verfolgung setzen (z. B. wenn das Skelett es sicher woanders sieht)
+const partSize = (k) => ({ w: PZ.box.w * (k === 'head' ? 0.3 : 0.32), h: PZ.box.h * (k === 'head' ? 0.13 : 0.16) });
+// Teile weit außerhalb des Rahmens gelten als verloren und werden nicht gezeigt; sieht das Skelett das Teil,
+// wird die Verfolgung dort neu angesetzt.
+function checkParts(p) {
+  if (!PZ.trk) return;
+  const aspect = (video.videoWidth || 16) / (video.videoHeight || 9);
+  const B = PZ.box, mx = B.w * 0.15, my = B.h * 0.15;
+  for (const [k] of PART_STEPS) {
+    const q = PZ.parts[k]; if (!q) continue;
+    if (q.x < B.x - mx || q.x > B.x + B.w + mx || q.y < B.y - my || q.y > B.y + B.h + my) PZ.lost.add(k);
+  }
+  if (!p) return;
+  const g = goalieParts(p, aspect);
+  const d = (a, b) => Math.hypot((a.x - b.x) * aspect, a.y - b.y);
+  for (const [k] of PART_STEPS) {
+    const q = PZ.parts[k]; if (!q) continue;
+    const cands = k === 'head' ? [g.head] : [g.gloveL, g.gloveR];
+    let best = null, bd = Infinity;
+    for (const c of cands) if (c && d(c, q) < bd) { bd = d(c, q); best = c; }
+    if (best && PZ.lost.has(k)) {
+      PZ.parts[k] = { x: best.x, y: best.y };
+      PZ.trk.place(k, PZ.parts[k], partSize(k));
+      PZ.lost.delete(k);
+      const c = { x: B.x + B.w / 2, y: B.y + B.h / 2 };
+      if (PZ.offs) PZ.offs[k] = { x: c.x - best.x, y: c.y - best.y };
+    }
+  }
+}
+function placeTracker() {
+  if (!PZ.trk) PZ.trk = new Tracker(video);
+  const B = PZ.box;
+  PZ.trk.start(true);
+  PZ.trk.place('box', { x: B.x + B.w / 2, y: B.y + B.h / 2 }, { w: B.w, h: B.h });
+  for (const [k] of PART_STEPS) if (PZ.parts[k]) PZ.trk.place(k, PZ.parts[k], partSize(k));
+  PZ.trkT = video.currentTime || 0;
+  PZ.lost.clear();
+  // Abstand jedes Teils zur Rahmenmitte merken: der Rahmen läuft mit Kopf und Handschuhen mit
+  const c = { x: B.x + B.w / 2, y: B.y + B.h / 2 };
+  PZ.offs = {};
+  for (const [k] of PART_STEPS) if (PZ.parts[k]) PZ.offs[k] = { x: c.x - PZ.parts[k].x, y: c.y - PZ.parts[k].y };
+}
+// Verfolgung einen Schritt weiter (nur beim normalen Abspielen; nach einem Sprung bleibt der Rahmen stehen)
+function trackPoseMark(t) {
+  if (!PZ.box || !PZ.trk) return false;
+  const dt = t - PZ.trkT;
+  PZ.trkT = t;
+  if (dt <= 0 || dt > 0.7) { if (dt !== 0) { PZ.trk.resync(); } return false; }
+  const res = PZ.trk.step(Math.max(1, Math.round(dt * fps())));
+  for (const [k] of PART_STEPS) {
+    const q = res[k]; if (!q) continue;
+    PZ.parts[k] = { x: q.x, y: q.y };
+    if (q.lost) PZ.lost.add(k); else PZ.lost.delete(k);
+  }
+  // Rahmenmitte: aus den markierten Teilen (zuverlässiger als der ganze Rahmen mit viel Hintergrund),
+  // sonst aus der Verfolgung des Rahmens selbst
+  const cs = PART_STEPS.map(([k]) => k).filter((k) => PZ.offs && PZ.offs[k] && res[k] && !PZ.lost.has(k))
+    .map((k) => ({ x: PZ.parts[k].x + PZ.offs[k].x, y: PZ.parts[k].y + PZ.offs[k].y }));
+  const r = res.box;
+  let c = null;
+  if (cs.length) {
+    const med = (a) => { const q = a.slice().sort((x, y) => x - y); return q[q.length >> 1]; };
+    c = { x: med(cs.map((p) => p.x)), y: med(cs.map((p) => p.y)) };
+  } else if (r && !r.lost) c = r;
+  if (c) { PZ.box.x = c.x - PZ.box.w / 2; PZ.box.y = c.y - PZ.box.h / 2; }
+  return true;
 }
 function sizePoseCanvas() {
   const box = stage.getBoundingClientRect();
@@ -702,9 +799,30 @@ function poseTick(force) {
   if ((force || t !== PZ.lastT) && !video.seeking && video.readyState >= 2) {
     const had = PZ.poses.length > 0;
     PZ.lastT = t;
-    try { PZ.poses = detectPose(video); } catch (e) { PZ.poses = []; }
-    // direkt nach dem Springen ist das Bild manchmal noch nicht fertig – dann noch ein paar Mal versuchen
-    if (!PZ.poses.length && video.paused && (PZ.retry = (PZ.retryT === t ? PZ.retry + 1 : 1)) < 6) { PZ.retryT = t; PZ.lastT = -1; }
+    if (PZ.box) {
+      const cont = trackPoseMark(t);
+      let p = null;
+      try { p = detectInBox(video, PZ.box); } catch (e) { p = null; }
+      if (p) {
+        p = cont ? smoothPose(PZ.prev, p) : p;
+        PZ.prev = p; PZ.miss = 0; PZ.poses = [p];
+        const pb = poseBox(p);
+        if (pb) {
+          // Mitte langsam zur erkannten Person schieben
+          const cx = PZ.box.x + PZ.box.w / 2 + ((pb.x + pb.w / 2) - (PZ.box.x + PZ.box.w / 2)) * 0.3;
+          const cy = PZ.box.y + PZ.box.h / 2 + ((pb.y + pb.h / 2) - (PZ.box.y + PZ.box.h / 2)) * 0.3;
+          const w = PZ.box.w, h = PZ.box.h;   // Größe bleibt, wie gezogen
+          PZ.box = { x: cx - w / 2, y: cy - h / 2, w, h };
+          for (const [k] of PART_STEPS) if (PZ.offs && PZ.offs[k] && PZ.parts[k] && !PZ.lost.has(k)) PZ.offs[k] = { x: cx - PZ.parts[k].x, y: cy - PZ.parts[k].y };
+        }
+      } else if (++PZ.miss > 3 || !cont) { PZ.poses = []; PZ.prev = null; }
+      // nicht gleich nach dem Markieren korrigieren (da hat die Person gerade selbst getippt)
+      if (cont) checkParts(p);
+    } else {
+      try { PZ.poses = detectPose(video); } catch (e) { PZ.poses = []; }
+      // direkt nach dem Springen ist das Bild manchmal noch nicht fertig – dann noch ein paar Mal versuchen
+      if (!PZ.poses.length && video.paused && (PZ.retry = (PZ.retryT === t ? PZ.retry + 1 : 1)) < 6) { PZ.retryT = t; PZ.lastT = -1; }
+    }
     if (PZ.opts.trails) addTrail(PZ.trails, PZ.poses, t); else PZ.trails.clear();
     if (had !== PZ.poses.length > 0) renderPoseBar();
     PZ.key = '';
@@ -716,7 +834,16 @@ function poseTick(force) {
   pctx.setTransform(1, 0, 0, 1, 0, 0);
   pctx.clearRect(0, 0, poseCanvas.width, poseCanvas.height);
   pctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  drawPose(pctx, videoRect(video, box.width, box.height), PZ.poses, { ...PZ.opts, trails: PZ.opts.trails ? PZ.trails : null });
+  const vr = videoRect(video, box.width, box.height);
+  drawPose(pctx, vr, PZ.poses, { ...PZ.opts, parts: partsNow(), trails: PZ.opts.trails ? PZ.trails : null });
+  // Rahmen (gestrichelt) bzw. der Rahmen, der gerade gezogen wird
+  const R = PZ.drag ? { x: Math.min(PZ.drag.x0, PZ.drag.x1), y: Math.min(PZ.drag.y0, PZ.drag.y1), w: Math.abs(PZ.drag.x1 - PZ.drag.x0), h: Math.abs(PZ.drag.y1 - PZ.drag.y0) } : PZ.box;
+  if (R) {
+    pctx.save();
+    pctx.setLineDash([7, 5]); pctx.lineWidth = 2; pctx.strokeStyle = PZ.drag ? '#f1c40f' : 'rgba(241,196,15,0.7)';
+    pctx.strokeRect(vr.x + R.x * vr.w, vr.y + R.y * vr.h, R.w * vr.w, R.h * vr.h);
+    pctx.restore();
+  }
 }
 async function togglePose(on) {
   if (on && !currentVideo()) { toast('Bitte zuerst ein Video laden.'); return; }
@@ -730,32 +857,52 @@ async function togglePose(on) {
       return;
     }
   }
-  PZ.trails.clear(); PZ.poses = []; PZ.lastT = -1; PZ.key = ''; resetPose();
+  PZ.trails.clear(); clearPoseMark(); PZ.lastT = -1;
   if (!PZ.on) { pctx.setTransform(1, 0, 0, 1, 0, 0); pctx.clearRect(0, 0, poseCanvas.width, poseCanvas.height); }
   renderPoseBar();
   poseTick(true);
 }
 function poseToDrawing() {
-  if (!PZ.poses.length) { toast('Hier ist keine Person erkannt – an eine andere Stelle gehen.'); return; }
+  const parts = partsNow();
+  if (!PZ.poses.length && !(parts && (parts.head || parts.gL || parts.gR))) { toast('Hier ist keine Person erkannt – an eine andere Stelle gehen.'); return; }
   const aspect = (video.videoWidth || 16) / (video.videoHeight || 9);
   drawer.onBegin();
   const ann = S.currentAnn;
-  ann.shapes.push(...poseToShapes(PZ.poses, aspect, PZ.opts));
+  ann.shapes.push(...poseToShapes(PZ.poses, aspect, { ...PZ.opts, parts }));
   drawer.setShapes(ann.shapes, true);
   drawer.onChange();
   toast('Skelett als Zeichnung gespeichert – mit „Bei Zeichnungen anhalten“ hält das Video hier an.', 5000);
 }
 $('#drawPose').addEventListener('click', () => togglePose(!PZ.on));
-// „Person wählen“: der nächste Klick ins Video bestimmt, wem das Skelett folgt
-stage.addEventListener('pointerdown', (e) => {
-  if (!PZ.on || !PZ.picking || e.target.closest('button, .pose-bar')) return;
-  e.preventDefault(); e.stopPropagation();
+// Markieren: Rahmen ziehen bzw. Kopf/Handschuhe antippen (geht vor allen anderen Klicks ins Video)
+const stagePos = (e) => {
   const box = stage.getBoundingClientRect(), r = videoRect(video, box.width, box.height);
-  const x = (e.clientX - box.left - r.x) / r.w, y = (e.clientY - box.top - r.y) / r.h;
-  if (x < 0 || x > 1 || y < 0 || y > 1) return;
-  setPoseTarget(x, y, (video.videoWidth || 16) / (video.videoHeight || 9));
-  PZ.picking = false; PZ.ateClick = true; PZ.trails.clear(); PZ.lastT = -1; PZ.key = '';
-  renderPoseBar(); poseTick(true);
+  return { x: Math.max(0, Math.min(1, (e.clientX - box.left - r.x) / r.w)), y: Math.max(0, Math.min(1, (e.clientY - box.top - r.y) / r.h)) };
+};
+stage.addEventListener('pointerdown', (e) => {
+  if (!PZ.on || !PZ.mark || e.target.closest('button, .pose-bar')) return;
+  e.preventDefault(); e.stopPropagation();
+  PZ.ateClick = true;
+  const p = stagePos(e);
+  if (PZ.mark !== 'box') { PZ.parts[PZ.mark] = p; placeTracker(); nextPart(); return; }
+  PZ.drag = { x0: p.x, y0: p.y, x1: p.x, y1: p.y };
+  stage.setPointerCapture(e.pointerId);
+  const move = (ev) => { const q = stagePos(ev); PZ.drag.x1 = q.x; PZ.drag.y1 = q.y; PZ.key = ''; poseTick(); };
+  const up = () => {
+    stage.removeEventListener('pointermove', move); stage.removeEventListener('pointerup', up); stage.removeEventListener('pointercancel', up);
+    const d = PZ.drag; PZ.drag = null;
+    let B = { x: Math.min(d.x0, d.x1), y: Math.min(d.y0, d.y1), w: Math.abs(d.x1 - d.x0), h: Math.abs(d.y1 - d.y0) };
+    if (B.w < 0.02 || B.h < 0.03) {
+      // nur geklickt: Rahmen in typischer Torwart-Größe um die Stelle
+      const h = 0.35, w = h * 0.9 * (video.videoHeight || 9) / (video.videoWidth || 16);
+      B = { x: d.x0 - w / 2, y: d.y0 - h / 2, w, h };
+    }
+    PZ.box = B; PZ.parts = {}; PZ.prev = null; PZ.poses = [];
+    placeTracker();
+    PZ.mark = 'head'; PZ.lastT = -1; PZ.key = '';
+    renderPoseBar(); poseTick(true);
+  };
+  stage.addEventListener('pointermove', move); stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel', up);
 }, true);
 $('#drawUndo').addEventListener('click', () => drawer.undo());
 $('#drawClear').addEventListener('click', () => {

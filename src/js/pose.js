@@ -137,6 +137,69 @@ export function detectPose(video) {
 }
 export function resetPose() { roi = null; roiAge = 0; target = null; last = null; lastMiss = 0; }
 
+// ---- Torwart mit Rahmen markiert: Skelett NUR im Rahmen suchen
+// B = { x, y, w, h } (Anteile des Videobildes, x/y = linke obere Ecke). Der Ausschnitt wird vergrößert ausgewertet,
+// alles außerhalb des Rahmens wird grau übermalt – andere Spieler, Trainer, Zuschauer sieht die Erkennung nicht.
+// Ergebnis: eine Person oder null (lieber nichts als etwas Falsches).
+// Erst mit etwas Umgebung (so erkennt die Erkennung kleine Torwarte am besten), sonst mit ausgeblendeter Umgebung
+// (wenn jemand direkt neben dem Torwart steht). Gezählt wird nur eine Person, deren Mitte im Rahmen liegt.
+let maskCv = null;
+export function detectInBox(video, B, o = {}) {
+  if (o.pad === undefined && o.mask === undefined) {
+    // kleine Torwarte: das Ergebnis hängt stark vom genauen Ausschnitt ab – mehrere probieren, der erste Treffer zählt
+    for (const v of [{ pad: 0.4, mask: false }, { pad: 0.25, mask: false }, { pad: 0.6, mask: false }, { pad: 0.12, mask: true }]) {
+      const r = detectInBox(video, B, { ...o, ...v });
+      if (r) return r;
+    }
+    return null;
+  }
+  if (!landmarker || !video.videoWidth) return null;
+  const W = video.videoWidth, H = video.videoHeight;
+  const pad = o.pad ?? 0.12;
+  const bx = B.x * W, by = B.y * H, bw = B.w * W, bh = B.h * H;
+  const sx = Math.max(0, bx - bw * pad), sy = Math.max(0, by - bh * pad);
+  const sw = Math.min(W, bx + bw * (1 + pad)) - sx, sh = Math.min(H, by + bh * (1 + pad)) - sy;
+  if (sw < 8 || sh < 8) return null;
+  if (!maskCv) maskCv = document.createElement('canvas');
+  const S = 512, k = S / Math.max(sw, sh);
+  maskCv.width = Math.round(sw * k); maskCv.height = Math.round(sh * k);
+  const g = maskCv.getContext('2d');
+  g.drawImage(video, sx, sy, sw, sh, 0, 0, maskCv.width, maskCv.height);
+  // außerhalb des Rahmens ausblenden
+  if (o.mask !== false) {
+  g.fillStyle = '#7f7f7f';
+  const rx = (bx - sx) * k, ry = (by - sy) * k, rw = bw * k, rh = bh * k;
+  g.fillRect(0, 0, maskCv.width, Math.max(0, ry));
+  g.fillRect(0, ry + rh, maskCv.width, maskCv.height);
+  g.fillRect(0, 0, Math.max(0, rx), maskCv.height);
+  g.fillRect(rx + rw, 0, maskCv.width, maskCv.height);
+  }
+  let res;
+  try { res = zoomer ? (zoomer.detect(maskCv).landmarks || []) : (landmarker.detectForVideo(maskCv, (lastTs = Math.max(lastTs + 1, Math.round(performance.now())))).landmarks || []); }
+  catch (e) { return null; }
+  const poses = res.map((lm) => lm.map((p) => ({ x: (sx + p.x * maskCv.width / k) / W, y: (sy + p.y * maskCv.height / k) / H, v: p.visibility ?? 1 })));
+  let best = null, bs = -1;
+  for (const lm of poses) {
+    if (!plausible(lm)) continue;
+    const c = centerOf(lm); if (!c) continue;
+    // Mitte muss im Rahmen liegen
+    if (c.x < B.x || c.x > B.x + B.w || c.y < B.y || c.y > B.y + B.h) continue;
+    // zusammengequetschte Fehlerkennungen weglassen: die Person muss einen guten Teil des Rahmens ausfüllen
+    if (c.b.y2 - c.b.y1 < B.h * (o.minH ?? 0.55)) continue;
+    const q = [0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26].reduce((a, j) => a + lm[j].v, 0) / 11;
+    if (q > bs) { bs = q; best = lm; }
+  }
+  if (o.debug) return { best, bs, n: poses.length };
+  return best && bs >= (o.minQ ?? 0.45) ? best : null;
+}
+// Rahmen um eine erkannte Person (für das Nachführen der Rahmengröße), Anteile des Videobildes
+export function poseBox(lm) { const b = box(lm); return b ? { x: b.x1, y: b.y1, w: b.x2 - b.x1, h: b.y2 - b.y1 } : null; }
+// Glätten: neue Punkte mit den vorigen mischen (a = Anteil neu), damit das Skelett nicht zappelt
+export function smoothPose(prev, cur, a = 0.55) {
+  if (!prev) return cur;
+  return cur.map((p, i) => { const q = prev[i]; if (!q || p.v < 0.2 || q.v < 0.2) return p; return { x: q.x + (p.x - q.x) * a, y: q.y + (p.y - q.y) * a, v: p.v }; });
+}
+
 // Winkel der Linie a→b gegenüber der Waagerechten in Grad (im Videobild, mit Seitenverhältnis)
 export function tilt(a, b, aspect) {
   const dx = (b.x - a.x) * aspect, dy = b.y - a.y;
@@ -173,11 +236,15 @@ export function biggest(poses) {
 
 // Torwart-Teile aus den Punkten: Kopf, Schultern, Handschuhe, Schienen (alles in Anteilen des Videobildes)
 // aspect = Breite/Höhe des Videos (für Abstände)
-export function goalieParts(lm, aspect) {
+// Leere Person (alle Punkte unsichtbar) – wenn nur die markierten Teile (Kopf, Handschuhe) bekannt sind
+const EMPTY = Array.from({ length: 33 }, () => ({ x: 0, y: 0, v: 0 }));
+// parts = von Hand markierte und verfolgte Teile { head, gL, gR, unit } (Anteile des Videobildes) – ersetzen die
+// geschätzten Positionen von Kopf und Handschuhen (die Verfolgung ist da zuverlässiger als die Skelett-Erkennung)
+export function goalieParts(lm, aspect, parts = null) {
   const mean = (ids, f = visL) => { const ps = ids.map((j) => lm[j]).filter(f); if (!ps.length) return null; return { x: ps.reduce((a, p) => a + p.x, 0) / ps.length, y: ps.reduce((a, p) => a + p.y, 0) / ps.length }; };
   const dist = (a, b) => Math.hypot((b.x - a.x) * aspect, b.y - a.y);   // in Bildhöhen
   const sh = visL(lm[11]) && visL(lm[12]) ? dist(lm[11], lm[12]) : null;
-  const unit = sh || 0.12;                                               // Schulterbreite als Maßstab
+  const unit = sh || (parts && parts.unit) || 0.12;                      // Schulterbreite als Maßstab
   const out = { unit };
   // Kopf: Mittelpunkt aus Nase, Augen, Ohren; Größe aus dem Ohrabstand oder der Schulterbreite
   const head = mean([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
@@ -208,6 +275,11 @@ export function goalieParts(lm, aspect) {
     if (Math.hypot((bottom.x - top.x) * aspect, bottom.y - top.y) > unit * 2.6) continue;
     out[key] = { top, knee: K, bottom, w: unit * 0.8 };
   }
+  if (parts) {
+    if (parts.head) out.head = { x: parts.head.x, y: parts.head.y, r: out.head ? out.head.r : unit * 0.38 };
+    if (parts.gL) out.gloveL = { x: parts.gL.x, y: parts.gL.y, s: unit * 0.75 };
+    if (parts.gR) out.gloveR = { x: parts.gR.x, y: parts.gR.y, s: unit * 0.75 };
+  }
   return out;
 }
 
@@ -227,7 +299,8 @@ export function drawPose(ctx, rect, poses, opts = {}) {
   const X = (p) => rect.x + p.x * rect.w, Y = (p) => rect.y + p.y * rect.h;
   const k = Math.max(0.6, rect.w / 900);
   const aspect = rect.w / (rect.h || 1);
-  const list = opts.all ? poses : biggest(poses);
+  let list = opts.all ? poses : biggest(poses);
+  if (!list.length && opts.goalie && opts.parts) list = [EMPTY];
   ctx.save();
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   // Spuren (Bewegungsablauf von Händen und Füßen)
@@ -274,7 +347,7 @@ export function drawPose(ctx, rect, poses, opts = {}) {
     }
     // Torwart: Kopf, Handschuhe, Schienen
     if (opts.goalie) {
-      const g = goalieParts(lm, aspect);
+      const g = goalieParts(lm, aspect, opts.parts);
       const H = rect.h;
       for (const key of ['padL', 'padR']) {
         const pd = g[key]; if (!pd) continue;
@@ -323,7 +396,7 @@ export function drawPose(ctx, rect, poses, opts = {}) {
       ctx.setLineDash([]);
       if (opts.labels) label(`${name} ${Math.abs(deg).toFixed(0)}°`, (ax + bx) / 2, Math.min(ay, by) - 14 * k, ok ? '#2ecc71' : Math.abs(deg) <= 12 ? '#f1c40f' : '#e74c3c');
     };
-    const gp = opts.goalie ? goalieParts(lm, aspect) : null;
+    const gp = opts.goalie ? goalieParts(lm, aspect, opts.parts) : null;
     const gL = gp ? gp.gloveL : vis(lm[P.lWr]) && lm[P.lWr], gR = gp ? gp.gloveR : vis(lm[P.rWr]) && lm[P.rWr];
     if (opts.gloves !== false) helper(gL, gR, '#f1c40f', 'Handschuhe');
     if (opts.shoulders) helper(vis(lm[P.lSh]) && lm[P.lSh], vis(lm[P.rSh]) && lm[P.rSh], '#e0e0e0', 'Schultern');
@@ -347,7 +420,9 @@ export function addTrail(trails, poses, t, keep = 3) {
 // Skelett als normale Zeichnung (Linien, Punkte, Formen, Text) – damit es gespeichert, präsentiert und exportiert wird
 export function poseToShapes(poses, aspect, opts = {}) {
   const shapes = [];
-  for (const lm of opts.all ? poses : biggest(poses)) {
+  let list = opts.all ? poses : biggest(poses);
+  if (!list.length && opts.goalie && opts.parts) list = [EMPTY];
+  for (const lm of list) {
     for (const [a, b, side] of BONES) {
       if (!vis(lm[a]) || !vis(lm[b])) continue;
       shapes.push({ type: 'line', pts: [{ x: lm[a].x, y: lm[a].y }, { x: lm[b].x, y: lm[b].y }], color: POSE_COLORS[side], w: opts.goalie ? 2 : 3, dash: false });
@@ -362,7 +437,7 @@ export function poseToShapes(poses, aspect, opts = {}) {
     }
     let gL = vis(lm[P.lWr]) && lm[P.lWr], gR = vis(lm[P.rWr]) && lm[P.rWr];
     if (opts.goalie) {
-      const g = goalieParts(lm, aspect);
+      const g = goalieParts(lm, aspect, opts.parts);
       for (const key of ['padL', 'padR']) {
         const pd = g[key]; if (!pd) continue;
         const poly = padPoly(pd, aspect);
