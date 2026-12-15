@@ -300,7 +300,7 @@ export function evaluate(frames, opts = {}) {
     // ---- Bullys ohne Anzeigetafel: Vor dem Bully steht die Kamera auf dem Bullypunkt still und die Spieler bewegen
     // sich kaum (Aufstellen) – mindestens 2 s. Danach geht es los: mehr Bewegung oder die Kamera schwenkt wieder
     // (innerhalb von 4 s). Mindestens 15 s nach dem letzten Bully. (Abgestimmt mit getaggten Bullys eines Spiels.)
-    const FO = { S: 2, M: 0.6, B: 1, W: 4, P: 1, ...(opts.foParams || {}) };
+    const FO = { S: 2, M: 0.5, B: 1, W: 6, P: 2, ...(opts.foParams || {}) };
     const quietFo = (i) => Math.abs(frames[i].dx || 0) <= FO.P && mot[i] < active * FO.M;
     let first = true, qStart = -1, lastFo = -Infinity;
     for (let i = a; i <= b; i++) {

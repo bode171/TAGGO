@@ -116,8 +116,8 @@ Auch sie startet nur mit einem Key – derselbe Keygen, dieselben Keys, ebenfall
   Der Marker ist in der Zeitleiste grün zu sehen und bleibt im Projekt gespeichert.
 - **✂ Zuschneiden:** Nach dem Hinzufügen eines Videos (oder oben über **✂ Zuschneiden**) öffnet sich ein Fenster wie in Apple „Fotos“:
   Die **gelben Griffe** am Bildstreifen an Spielbeginn und Spielende ziehen – Warm-up und Ehrung werden ausgeblendet.
-  Werbung, Wiederholungen oder Pausen mittendrin: **„✂ Bereich entfernen“**, zum Anfang gehen → **„1 · Anfang hier“**, zum Ende gehen →
-  **„2 · Ende hier“**, dann **„✂ Cut“**. Vertan? **„↶ Rückgängig“** nimmt die letzte Änderung zurück
+  Werbung, Wiederholungen oder Pausen mittendrin: **„✂ Bereich entfernen“** – TAGGO führt dich: zum Anfang gehen → **„Startmarker setzen“**, zum Ende gehen →
+  **„Endmarker setzen“**, dann **„✂ Cut“** (Meldung „Bereich von … bis … entfernt.“). Vertan? **„↶ Rückgängig“** nimmt die letzte Änderung zurück
   (✕ am Bereich = doch behalten, gelbe Griffe = genau anpassen). Mit der **🔍 Lupe** zeigt der Streifen 3 Minuten – sekundengenau.
   **Drittelpause** schneidet ab der Stelle 15 Minuten weg. Clips, die über einen weggeschnittenen Bereich gehen, lassen ihn auch beim Export aus.
   Die Originaldatei bleibt unverändert. Beim Abspielen springt TAGGO über die ausgeblendeten Teile, die Zeitleiste zeigt nur das Spiel,
