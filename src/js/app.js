@@ -1,6 +1,7 @@
 // TAGGO – Hauptlogik der Oberfläche
 import { $, $$, uid, esc, fmtTime, fmtDur, debounce, clamp, el, textOn, PALETTE, keyLabel, deepClone } from './util.js';
-import { defaultPanels } from './defaults.js';
+import { defaultPanels, goaliePanel } from './defaults.js';
+import { loadPose, poseReady, detectPose, drawPose, addTrail, poseToShapes } from './pose.js';
 import { Drawer, drawShapes, videoRect } from './draw.js';
 import { Tracker, drawTracks, trackVisible, trackAt, hitTrack, trimTrack, trackEnd } from './follow.js';
 import { Timeline } from './timeline.js';
@@ -546,9 +547,13 @@ const drawer = new Drawer({
 
 // Eingabefenster für Textfelder im Video (neu oder bearbeiten)
 const TEXT_SIZES = [['Klein', 24], ['Mittel', 34], ['Groß', 48], ['Sehr groß', 66]];
-const TEXT_STYLES = [['dark', 'Dunkler Kasten'], ['light', 'Heller Kasten'], ['color', 'Farbiger Kasten'], ['none', 'Nur Schrift']];
+const TEXT_STYLES = [['dark', 'Dunkler Kasten'], ['light', 'Heller Kasten'], ['color', 'Farbiger Kasten'], ['none', 'Nur Schrift'], ['custom', '🎨 Eigene Farben']];
+const TEXT_COLORS = ['#ffffff', '#111418', '#e74c3c', '#2f8cff', '#f1c40f', '#2ecc71', '#ff7a1a', '#9b59b6'];
 function askTextBox(init) {
-  const o = Object.assign({ text: '', size: 34, style: 'dark' }, init || {});
+  const o = Object.assign({ text: '', size: 34, style: 'dark', bg: '#ffffff', fg: '#e74c3c', op: 0.92 }, init || {});
+  if (!o.bg) o.bg = '#ffffff';
+  if (!o.fg) o.fg = '#e74c3c';
+  if (o.op == null) o.op = 0.92;
   return new Promise((resolve) => {
     const ta = el('textarea', { rows: 3, placeholder: 'z. B. Lücke zwischen den Verteidigern!' });
     ta.value = o.text || '';
@@ -556,16 +561,51 @@ function askTextBox(init) {
     ta.style.resize = 'vertical';
     const sizeSel = el('select', {}, TEXT_SIZES.map(([n, v]) => el('option', { value: v, text: n, selected: v === +o.size })));
     if (!TEXT_SIZES.some(([, v]) => v === +o.size)) sizeSel.appendChild(el('option', { value: o.size, text: 'Bisherige Größe', selected: true }));
-    let style = o.style;
+    let style = o.style, bg = o.bg, fg = o.fg, op = o.op;
+    // Eigene Farben: Kasten (oder durchsichtig), Deckkraft, Schriftfarbe – mit Vorschau
+    const preview = el('div', { class: 'tb-preview' });
+    const showPreview = () => {
+      const txt = (ta.value || 'Beispieltext').split('\n')[0];
+      preview.textContent = txt;
+      const a = bg === 'none' ? 0 : op;
+      const h = (bg === 'none' ? '#000000' : bg).replace('#', '');
+      preview.style.background = `rgba(${parseInt(h.slice(0, 2), 16)},${parseInt(h.slice(2, 4), 16)},${parseInt(h.slice(4, 6), 16)},${a})`;
+      preview.style.color = fg;
+    };
+    const swatches = (get, set, withNone) => {
+      const row = el('div', { class: 'tb-sw' });
+      const draw = () => {
+        row.innerHTML = '';
+        if (withNone) row.appendChild(el('button', { class: 'tb-c none' + (get() === 'none' ? ' on' : ''), title: 'Durchsichtig (kein Kasten)', text: '⊘', onclick: () => { set('none'); draw(); showPreview(); } }));
+        TEXT_COLORS.forEach((c) => row.appendChild(el('button', { class: 'tb-c' + (get() === c ? ' on' : ''), title: c, style: { background: c }, onclick: () => { set(c); draw(); showPreview(); } })));
+        const pick = el('input', { type: 'color', class: 'tb-pick', title: 'Andere Farbe', value: get() === 'none' ? '#ffffff' : get() });
+        pick.addEventListener('input', () => { set(pick.value); showPreview(); });
+        pick.addEventListener('change', draw);
+        row.appendChild(pick);
+      };
+      draw();
+      return row;
+    };
+    const opIn = el('input', { type: 'range', min: 0, max: 100, step: 5, value: Math.round(op * 100), style: { flex: '1' } });
+    const opLbl = el('span', { class: 'muted small', text: Math.round(op * 100) + ' %' });
+    opIn.addEventListener('input', () => { op = +opIn.value / 100; opLbl.textContent = opIn.value + ' %'; showPreview(); });
+    const customBox = el('div', { class: 'tb-custom' }, [
+      el('div', { class: 'tb-row' }, [el('span', { class: 'muted', text: 'Kasten' }), swatches(() => bg, (c) => { bg = c; }, true)]),
+      el('div', { class: 'tb-row' }, [el('span', { class: 'muted', text: 'Deckkraft' }), opIn, opLbl]),
+      el('div', { class: 'tb-row' }, [el('span', { class: 'muted', text: 'Schrift' }), swatches(() => fg, (c) => { fg = c; }, false)]),
+      preview
+    ]);
+    const showCustom = () => { customBox.style.display = style === 'custom' ? '' : 'none'; showPreview(); };
+    ta.addEventListener('input', showPreview);
     const styleBtns = TEXT_STYLES.map(([v, n]) => {
       const b = el('button', { class: 'btn small' + (v === style ? ' primary' : ''), text: n, onclick: () => {
-        style = v; styleBtns.forEach((x) => x.classList.toggle('primary', x === b));
+        style = v; styleBtns.forEach((x) => x.classList.toggle('primary', x === b)); showCustom();
       } });
       return b;
     });
     let done = false;
     const finish = (v) => { if (done) return; done = true; closeModal._onClose = null; closeModal(); resolve(v); };
-    const ok = () => finish(ta.value.trim() ? { text: ta.value.replace(/\s+$/, ''), size: +sizeSel.value, style } : (o.edit ? { delete: true } : null));
+    const ok = () => finish(ta.value.trim() ? { text: ta.value.replace(/\s+$/, ''), size: +sizeSel.value, style, bg, fg, op } : (o.edit ? { delete: true } : null));
     ta.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); ok(); }
       if (e.key === 'Escape') finish(null);
@@ -573,15 +613,17 @@ function askTextBox(init) {
     openModal(el('div', {}, [
       el('h2', { text: o.edit ? 'Textfeld bearbeiten' : 'Textfeld ins Video einfügen' }),
       ta,
-      el('p', { class: 'muted small', text: 'Enter = fertig · Umschalt + Enter = neue Zeile · Farbe = links gewählte Zeichenfarbe' }),
+      el('p', { class: 'muted small', text: 'Enter = fertig · Umschalt + Enter = neue Zeile · Farbe = links gewählte Zeichenfarbe (oder „Eigene Farben“)' }),
       el('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', margin: '8px 0' } }, [el('span', { class: 'muted', text: 'Größe' }), sizeSel]),
       el('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px', margin: '8px 0' } }, styleBtns),
+      customBox,
       el('div', { class: 'actions' }, [
         o.edit ? el('button', { class: 'btn danger', text: 'Textfeld löschen', onclick: () => finish({ delete: true }) }) : null,
         el('button', { class: 'btn', text: 'Abbrechen', onclick: () => finish(null) }),
         el('button', { class: 'btn primary', text: 'OK', onclick: ok })
       ])
     ]));
+    showCustom();
     setTimeout(() => { ta.focus(); ta.select(); }, 30);
     closeModal._onClose = () => { if (!done) { done = true; resolve(null); } };
   });
@@ -620,6 +662,87 @@ function setTool(t) {
 }
 $('#drawWidth').addEventListener('change', (e) => { drawer.width = +e.target.value; });
 $('#drawDash').addEventListener('click', (e) => { drawer.dash = !drawer.dash; e.currentTarget.classList.toggle('on', drawer.dash); });
+
+// ------------------------------------------------------------------ Skelett (Körperhaltung, Frontansicht)
+const poseCanvas = $('#poseCanvas');
+const pctx = poseCanvas.getContext('2d');
+const PZ = { on: false, lastT: -1, retry: 0, retryT: -1, poses: [], trails: new Map(), opts: { gloves: true, shoulders: false, trails: true }, key: '' };
+function renderPoseBar() {
+  const bar = $('#poseBar');
+  bar.classList.toggle('hidden', !PZ.on);
+  if (!PZ.on) return;
+  bar.innerHTML = '';
+  const opt = (key, text, title) => el('button', { class: 'btn small' + (PZ.opts[key] ? ' primary' : ''), text, title, onclick: () => { PZ.opts[key] = !PZ.opts[key]; if (key === 'trails') PZ.trails.clear(); PZ.key = ''; renderPoseBar(); poseTick(true); } });
+  bar.append(
+    el('span', { class: 'small', text: PZ.poses.length ? '🦴 Skelett' : '🦴 Keine Person erkannt' }),
+    opt('gloves', 'Handschuhe', 'Linie zwischen den Handgelenken mit Winkel – sind die Handschuhe auf einer Höhe?'),
+    opt('shoulders', 'Schultern', 'Linie zwischen den Schultern mit Winkel'),
+    opt('trails', 'Spuren', 'Bewegungsablauf von Händen und Füßen der letzten 3 Sekunden'),
+    el('button', { class: 'btn small', text: '📌 Als Zeichnung', title: 'Das Skelett an dieser Stelle als Zeichnung speichern (wird mit dem Clip gezeigt und exportiert)', onclick: poseToDrawing }),
+    el('button', { class: 'btn small ghost', text: '✕', title: 'Skelett ausschalten', onclick: () => togglePose(false) })
+  );
+}
+function sizePoseCanvas() {
+  const box = stage.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.max(1, Math.round(box.width * dpr)), h = Math.max(1, Math.round(box.height * dpr));
+  if (poseCanvas.width !== w || poseCanvas.height !== h) {
+    poseCanvas.width = w; poseCanvas.height = h;
+    poseCanvas.style.width = box.width + 'px'; poseCanvas.style.height = box.height + 'px';
+    PZ.key = '';
+  }
+  return box;
+}
+function poseTick(force) {
+  if (!PZ.on || !poseReady()) return;
+  const t = video.currentTime || 0;
+  if ((force || t !== PZ.lastT) && !video.seeking && video.readyState >= 2) {
+    const had = PZ.poses.length > 0;
+    PZ.lastT = t;
+    try { PZ.poses = detectPose(video); } catch (e) { PZ.poses = []; }
+    // direkt nach dem Springen ist das Bild manchmal noch nicht fertig – dann noch ein paar Mal versuchen
+    if (!PZ.poses.length && video.paused && (PZ.retry = (PZ.retryT === t ? PZ.retry + 1 : 1)) < 6) { PZ.retryT = t; PZ.lastT = -1; }
+    if (PZ.opts.trails) addTrail(PZ.trails, PZ.poses, t); else PZ.trails.clear();
+    if (had !== PZ.poses.length > 0) renderPoseBar();
+    PZ.key = '';
+  }
+  const box = sizePoseCanvas();
+  if (PZ.key === 'ok') return;
+  PZ.key = 'ok';
+  const dpr = window.devicePixelRatio || 1;
+  pctx.setTransform(1, 0, 0, 1, 0, 0);
+  pctx.clearRect(0, 0, poseCanvas.width, poseCanvas.height);
+  pctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  drawPose(pctx, videoRect(video, box.width, box.height), PZ.poses, { ...PZ.opts, trails: PZ.opts.trails ? PZ.trails : null });
+}
+async function togglePose(on) {
+  if (on && !currentVideo()) { toast('Bitte zuerst ein Video laden.'); return; }
+  PZ.on = !!on;
+  $('#drawPose').classList.toggle('on', PZ.on);
+  if (PZ.on && !poseReady()) {
+    toast('Skelett-Erkennung wird geladen …', 3000);
+    try { await loadPose(); } catch (e) {
+      PZ.on = false; $('#drawPose').classList.remove('on');
+      toast('Skelett-Erkennung konnte nicht geladen werden: ' + esc(e.message || String(e)), 8000);
+      return;
+    }
+  }
+  PZ.trails.clear(); PZ.poses = []; PZ.lastT = -1; PZ.key = '';
+  if (!PZ.on) { pctx.setTransform(1, 0, 0, 1, 0, 0); pctx.clearRect(0, 0, poseCanvas.width, poseCanvas.height); }
+  renderPoseBar();
+  poseTick(true);
+}
+function poseToDrawing() {
+  if (!PZ.poses.length) { toast('Hier ist keine Person erkannt – an eine andere Stelle gehen.'); return; }
+  const aspect = (video.videoWidth || 16) / (video.videoHeight || 9);
+  drawer.onBegin();
+  const ann = S.currentAnn;
+  ann.shapes.push(...poseToShapes(PZ.poses, aspect));
+  drawer.setShapes(ann.shapes, true);
+  drawer.onChange();
+  toast('Skelett als Zeichnung gespeichert – mit „Bei Zeichnungen anhalten“ hält das Video hier an.', 5000);
+}
+$('#drawPose').addEventListener('click', () => togglePose(!PZ.on));
 $('#drawUndo').addEventListener('click', () => drawer.undo());
 $('#drawClear').addEventListener('click', () => {
   if (!S.currentAnn) { toast('An dieser Stelle gibt es keine Zeichnung.'); return; }
@@ -1526,7 +1649,8 @@ async function doExport(kind, chosen = null) {
       path: v.path, hasAudio: !!v.hasAudio, start: e.start, end: e.end,
       label: `${e.no ? 'Nr' + String(e.no).padStart(3, '0') + ' ' : ''}${e.label}${desc ? ' ' + desc : ''} ${fmtTime(e.t, false).replace(/:/g, '-')}`,
       titlePng: title ? makeOverlay(dims, null, title) : null,
-      drawings, hold: opts.hold
+      drawings, hold: opts.hold,
+      skip: cutsOf(v) ? normCuts(v.cuts, v.duration || Infinity).filter((c) => c.e > e.start && c.s < e.end) : null
     });
   }
   const total = clips.reduce((s, c) => s + (c.end - c.start) + c.drawings.length * c.hold, 0);
@@ -1716,6 +1840,7 @@ function tick() {
   const rs = S.project?.resume;
   if (S.reviewing && rs && rs.videoId === S.videoId && !video.paused && !S.playing && lastT < rs.t && t >= rs.t && t - lastT < 1.5) S.reviewing = false;
   if (F.running && !video.requestVideoFrameCallback && !video.paused) followStep(video.currentTime);
+  if (PZ.on) poseTick();
   lastT = video.currentTime || 0;
 
   if (S.view === 'present' || S.view === 'analyse') renderTracks();
@@ -1998,7 +2123,8 @@ function openAutoTag(preset = {}) {
   };
   if (st.board && st.board.clock) st.board = { ...st.board, clock: clockStrip(st.board.clock) };
   Object.assign(st, {
-    phases: preset.phases ?? true, faceoffs: preset.faceoffs ?? true, goals: preset.goals ?? true
+    phases: preset.phases ?? true, faceoffs: preset.faceoffs ?? true, goals: preset.goals ?? true,
+    goalie: preset.goalie ?? !!S.settings.autoGoalie, goalieWho: preset.goalieWho || S.settings.autoGoalieWho || 'mine'
   });
   const reopen = (extra) => openAutoTag({ ...st, ...extra });
   // Heim / Auswärts
@@ -2044,15 +2170,20 @@ function openAutoTag(preset = {}) {
     el('div', {}, [
       chk('phases', 'Mein Team offensiv / defensiv'),
       chk('faceoffs', 'Alle Bullys (mit Ort)'),
-      chk('goals', 'Tor und Gegentor')
+      chk('goals', 'Tor und Gegentor'),
+      el('div', { class: 'row' }, [
+        el('label', { class: 'chk' }, [el('input', { type: 'checkbox', checked: st.goalie, onchange: (e) => { st.goalie = e.target.checked; } }), '🥅 Torwart-Szenen (Spiel direkt am Tor)']),
+        el('select', { onchange: (e) => { st.goalieWho = e.target.value; } }, [['mine', 'unser Torwart'], ['theirs', 'gegnerischer Torwart'], ['both', 'beide']].map(([v2, n]) => el('option', { value: v2, text: n, selected: st.goalieWho === v2 })))
+      ]),
+      el('p', { class: 'muted small', text: 'Torwart-Szenen sind Vorschläge: Schüsse, Gedränge vor dem Tor, Torwart spielt den Puck oder ist hinter dem Tor. Mit „Pfiff“ markiert, wenn das Spiel danach stand (Puck festgehalten oder Tor).' })
     ]),
     el('p', { class: 'muted small', text: `Dauer etwa ${WEB ? '15–40' : '5–15'} Minuten pro Spiel. Du siehst den Fortschritt unten und kannst jederzeit abbrechen – Gefundenes bleibt erhalten.${WEB ? ' TAGGO dabei geöffnet und den Bildschirm an lassen.' : ''}` }),
     el('div', { class: 'actions' }, [
       el('button', { class: 'btn', text: 'Abbrechen', onclick: closeModal }),
       el('button', { class: 'btn primary', text: '✨ Starten', onclick: () => {
-        if (!st.phases && !st.faceoffs && !st.goals) { toast('Bitte mindestens eine Sache auswählen.'); return; }
+        if (!st.phases && !st.faceoffs && !st.goals && !st.goalie) { toast('Bitte mindestens eine Sache auswählen.'); return; }
         closeModal();
-        Object.assign(S.settings, { autoColor: st.color, autoExact: st.exact, autoHome: st.home, autoBoard: st.board }); saveSettings();
+        Object.assign(S.settings, { autoColor: st.color, autoExact: st.exact, autoHome: st.home, autoBoard: st.board, autoGoalie: st.goalie, autoGoalieWho: st.goalieWho }); saveSettings();
         v.board = st.board || undefined; saveProject();
         runAutoTag(v, st);
       } })
@@ -2089,12 +2220,13 @@ async function runAutoTag(v, st) {
     def: st.phases && autoButton('Defensiv', '#8e44ad', 2, 2, ['Defensive']),
     fo: st.faceoffs && autoButton('Bully', '#2f8cff', 3, 6),
     goal: st.goals && autoButton('Tor', '#2ecc71', 15, 5),
-    against: st.goals && autoButton('Gegentor', '#e74c3c', 15, 5)
+    against: st.goals && autoButton('Gegentor', '#e74c3c', 15, 5),
+    goalie: st.goalie && autoButton('Torwart-Szene', '#00d2ff', 4, 3, ['Torwart'])
   };
   const dur = v.duration || duration();
   // genaue Farbe → eigenes Team verfolgen; sonst das dunkle Team (bei Auswärts = Gegner, Richtung wird umgedreht)
   const az = createAnalyzer({ myColor: st.exact ? st.color : null });
-  const evalOpts = { opponent: !st.exact && !st.home, home: st.home };
+  const evalOpts = { opponent: !st.exact && !st.home, home: st.home, goalie: st.goalie ? st.goalieWho : null };
   const boardSamples = [];
   const evalAll = () => evaluate(az.frames(), { ...evalOpts, board: st.board && boardSamples.length ? evaluateBoard(boardSamples, { step: STEP }) : null });
   const t0 = performance.now();
@@ -2114,10 +2246,16 @@ async function runAutoTag(v, st) {
     if (btns.def) for (const p of res.defense) mk(btns.def, p.start, p.start, p.end);
     if (btns.fo) for (const f of res.faceoffs) mk(btns.fo, f.t, f.t, f.t, { desc: f.zone ? [{ g: 'Bully-Ort', v: f.zone }] : [] });
     if (btns.goal) for (const g of res.goals) mk(g.mine ? btns.goal : btns.against, g.t, g.t, g.t, g.board ? {} : { check: true, note: 'Vorschlag – bitte prüfen' });
-    found = { fo: res.faceoffs.length, goals: res.goals.length, off: res.offense.length, def: res.defense.length };
+    if (btns.goalie) for (const g of res.goalie) {
+      const desc = [];
+      if (st.goalieWho === 'both') desc.push({ g: 'Torwart', v: g.who === 'mine' ? 'Unser Torwart' : 'Gegnerischer Torwart' });
+      if (g.stop) desc.push({ g: 'Torwart', v: 'Pfiff (Puck fest / Tor)' });
+      mk(btns.goalie, g.start, g.start, g.end, { desc, check: true });
+    }
+    found = { fo: res.faceoffs.length, goals: res.goals.length, off: res.offense.length, def: res.defense.length, gk: res.goalie.length };
     renderClipList(); refreshFilters(); timeline.render();
   };
-  const summary = () => [st.faceoffs ? `${found.fo} Bullys` : '', st.goals ? `${found.goals} ${st.board ? 'Tore' : 'Tor-Vorschläge'}` : '', st.phases ? `${found.off} offensiv, ${found.def} defensiv` : ''].filter(Boolean).join(' · ');
+  const summary = () => [st.goalie ? `${found.gk || 0} Torwart-Szenen` : '', st.faceoffs ? `${found.fo} Bullys` : '', st.goals ? `${found.goals} ${st.board ? 'Tore' : 'Tor-Vorschläge'}` : '', st.phases ? `${found.off} offensiv, ${found.def} defensiv` : ''].filter(Boolean).join(' · ');
 
   let lastEval = 0, error = null;
   try {
@@ -2240,6 +2378,11 @@ async function start() {
 
   let panels = await api.loadPanels();
   if (!Array.isArray(panels) || !panels.length) { panels = defaultPanels(); await api.savePanels(panels); }
+  // Torwart-Panel einmalig auch bei bestehenden Installationen dazulegen (danach frei änderbar oder löschbar)
+  if (!S.settings.goaliePanel) {
+    if (!panels.some((p) => /torwart|goalie/i.test(p.name))) { panels.push(goaliePanel()); await api.savePanels(panels); }
+    S.settings.goaliePanel = true; saveSettings();
+  }
   S.panels = panels;
 
   initCompare(ctx);

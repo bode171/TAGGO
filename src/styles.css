@@ -388,6 +388,8 @@ body.picking-color .stage { cursor: crosshair; }
 .trim-layer { position: absolute; inset: 0; }
 .trim-cut { position: absolute; top: 0; bottom: 0; background: rgba(0,0,0,.62); }
 .trim-cut.mid { background: repeating-linear-gradient(135deg, rgba(0,0,0,.72) 0 6px, rgba(0,0,0,.5) 6px 12px); border-top: 3px solid #f1c40f; border-bottom: 3px solid #f1c40f; box-sizing: border-box; }
+.trim-cut.mark { background: rgba(231,76,60,.45); border-left: 2px solid #e74c3c; border-right: 2px solid #e74c3c; box-sizing: border-box; pointer-events: none; }
+.trim-dlg .btn.on { background: #f1c40f; color: #111; }
 .trim-frame { position: absolute; top: -3px; bottom: -3px; border: 3px solid #f1c40f; border-left-width: 0; border-right-width: 0; box-sizing: border-box; pointer-events: none; }
 .trim-h { position: absolute; top: -3px; bottom: -3px; width: 16px; background: #f1c40f; cursor: ew-resize; pointer-events: auto; touch-action: none; display: flex; align-items: center; justify-content: center; }
 .trim-h::after { content: ''; width: 3px; height: 40%; border-radius: 2px; background: rgba(0,0,0,.55); }
@@ -425,3 +427,14 @@ body.picking-color .stage { cursor: crosshair; }
 .board-dlg .chip { border-width: 2px; color: var(--text); }
 .board-dlg .board-help { margin: 2px 0; font-size: 14px; }
 .board-dlg .board-cv { max-width: 100%; align-self: center; border-radius: 6px; cursor: crosshair; touch-action: none; background: #000; }
+/* Textfeld: eigene Farben */
+.tb-custom { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 10px; padding: 10px; border-radius: 10px; background: rgba(127,127,127,.08); }
+.tb-row { display: flex; align-items: center; gap: 10px; }
+.tb-row > span:first-child { width: 72px; flex: none; }
+.tb-sw { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.tb-c { width: 26px; height: 26px; border-radius: 50%; border: 2px solid rgba(127,127,127,.5); cursor: pointer; padding: 0; font-size: 14px; line-height: 1; color: #888; background: transparent; }
+.tb-c.on { outline: 3px solid #ff7a1a; outline-offset: 1px; }
+.tb-pick { width: 32px; height: 28px; padding: 0; border: none; background: none; cursor: pointer; }
+.tb-preview { align-self: flex-start; padding: 6px 12px; font-weight: 700; font-size: 18px; border-radius: 2px; background-image: none; text-shadow: none; }
+.tb-custom { background-image: linear-gradient(45deg, rgba(127,127,127,.12) 25%, transparent 25%, transparent 75%, rgba(127,127,127,.12) 75%); background-size: 16px 16px; }
+.pose-bar { top: auto; bottom: 10px; }

@@ -2,7 +2,7 @@
 <html lang="de">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; media-src 'self' rpmedia: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' rpmedia:">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; media-src 'self' rpmedia: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' rpmedia:">
   <title>TAGGO</title>
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -65,6 +65,7 @@
               <option value="8">dick</option>
             </select>
             <button id="drawDash" title="Gestrichelt" class="toggle">┄</button>
+            <button id="drawPose" title="Skelett: Gelenke, Hände und Füße als Punkte und Linien (für Videos von vorne, z. B. Torwart)" class="toggle">🦴</button>
             <div class="sep"></div>
             <button id="drawUndo" title="Letzte Form zurück">↶</button>
             <button id="drawClear" title="Zeichnung an dieser Stelle löschen">🗑</button>
@@ -74,8 +75,10 @@
           <div class="stage" id="stage">
             <video id="video" preload="auto" crossorigin="anonymous"></video>
             <canvas id="trackCanvas"></canvas>
+            <canvas id="poseCanvas"></canvas>
             <canvas id="drawCanvas"></canvas>
             <div class="follow-bar hidden" id="followBar"></div>
+            <div class="follow-bar pose-bar hidden" id="poseBar"></div>
             <div class="stage-empty" id="stageEmpty">
               <div class="big">🎬</div>
               <div>Noch kein Video im Projekt.</div>

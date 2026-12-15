@@ -288,8 +288,26 @@
       cursor = d.t;
     });
     if (c.end - cursor > 0.04 || !steps.length) steps.push({ kind: 'video', start: cursor, end: Math.max(c.end, cursor + 0.1), overlay: c.titlePng });
+    steps = skipCuts(steps, c.skip);
     steps.forEach(function (s) { s.dur = s.kind === 'video' ? s.end - s.start : s.hold; });
     return steps;
+  }
+  // Weggeschnittene Bereiche (Werbung, Wiederholungen …) im Clip überspringen
+  function skipCuts(steps, cuts) {
+    if (!cuts || !cuts.length) return steps;
+    var inCut = function (t) { return cuts.some(function (k) { return t >= k.s && t < k.e; }); };
+    var out = [];
+    steps.forEach(function (s) {
+      if (s.kind !== 'video') { if (!inCut(s.t)) out.push(s); return; }
+      var t = s.start;
+      cuts.slice().sort(function (a, b) { return a.s - b.s; }).forEach(function (k) {
+        if (k.e <= t || k.s >= s.end) return;
+        if (k.s - t > 0.04) out.push({ kind: 'video', start: t, end: k.s, overlay: s.overlay });
+        t = Math.max(t, k.e);
+      });
+      if (s.end - t > 0.04) out.push({ kind: 'video', start: t, end: s.end, overlay: s.overlay });
+    });
+    return out.length ? out : steps;
   }
   function makeRecorder(canvas, mime) {
     var stream = canvas.captureStream(30);

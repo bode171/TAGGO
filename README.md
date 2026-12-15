@@ -116,9 +116,20 @@ Auch sie startet nur mit einem Key – derselbe Keygen, dieselben Keys, ebenfall
   Der Marker ist in der Zeitleiste grün zu sehen und bleibt im Projekt gespeichert.
 - **✂ Zuschneiden:** Nach dem Hinzufügen eines Videos (oder oben über **✂ Zuschneiden**) öffnet sich ein Fenster wie in Apple „Fotos“:
   Die **gelben Griffe** am Bildstreifen an Spielbeginn und Spielende ziehen – Warm-up und Ehrung werden ausgeblendet.
-  Drittelpausen: an die Stelle tippen, **„Pause hier wegschneiden“** und mit den Griffen anpassen (✕ = Pause doch behalten).
+  Werbung, Wiederholungen oder Pausen mittendrin: zum Anfang gehen, **„✂ Ab hier wegschneiden“**, zum Ende gehen, **„✂ Bis hier wegschneiden“**
+  (✕ = Bereich doch behalten, gelbe Griffe = genau anpassen). Mit der **🔍 Lupe** zeigt der Streifen 3 Minuten – sekundengenau.
+  **Drittelpause** schneidet ab der Stelle 15 Minuten weg. Clips, die über einen weggeschnittenen Bereich gehen, lassen ihn auch beim Export aus.
   Die Originaldatei bleibt unverändert. Beim Abspielen springt TAGGO über die ausgeblendeten Teile, die Zeitleiste zeigt nur das Spiel,
   und Auto-Tag sieht sich nur die behaltenen Teile an (schneller).
+- **Textfelder:** Dunkler, heller oder farbiger Kasten, nur Schrift – oder **🎨 Eigene Farben**: Kasten in beliebiger Farbe oder durchsichtig,
+  Deckkraft einstellbar, eigene Schriftfarbe (z. B. weißer Kasten mit roter Schrift). Gestrichelt (┄) gilt für Linie, Pfeil, Freihand, Kreis und Rechteck.
+- **🦴 Skelett (Frontansicht, z. B. Torwart):** Gelenke, Hände und Füße werden als Punkte erkannt und mit Linien verbunden (links blau, rechts orange).
+  **Handschuhe** zeigt die Linie zwischen den Handgelenken mit Winkel (grün = auf einer Höhe), **Schultern** ebenso, **Spuren** den Bewegungsablauf
+  von Händen und Füßen der letzten 3 Sekunden. **📌 Als Zeichnung** speichert das Skelett an dieser Stelle – es wird präsentiert und exportiert.
+  Funktioniert am besten, wenn die Person groß im Bild ist; läuft ohne Internet auf dem Gerät (MediaPipe).
+- **Torwart:** Panel **„Torwart“** mit Parade, Gegentor, Rebound, Puck festgehalten, Torwart spielt Puck, Hinter dem Tor, Breakout und
+  Technik-Begriffen (Read, Depth, Tracking, Centershift, Patience, Puckhandling …). Im Auto-Tag: **🥅 Torwart-Szenen** (unser, gegnerischer oder beide Torwarte)
+  – Vorschläge für Spiel direkt am Tor; „Pfiff“, wenn das Spiel danach stand.
 - **☑ Auswahl (Clips frei zusammenstellen):** Jeder Clip hat eine feste **Nr.** (steht in der Clip-Liste, ändert sich nicht, wenn andere Clips gelöscht werden).
   Über **☑ Auswahl** Nummern eintippen, z. B. `2, 3, 5, 11, 104-107`, oder auf **„Alle Clips von …“** tippen: alle Tore, alle Bullys,
   alle Clips von Spieler #4, Favoriten oder die gerade gefilterten Clips (z. B. Filter „Tor“ + „#4“ = nur die Tore von #4). Nochmal tippen nimmt sie wieder heraus.

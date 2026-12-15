@@ -19,7 +19,8 @@ protocol.registerSchemesAsPrivileged([
 
 const APP_ROOT = path.join(__dirname, 'src');
 const APP_MIME = {
-  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.wasm': 'application/wasm', '.task': 'application/octet-stream',
   '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json; charset=utf-8', '.ico': 'image/x-icon'
 };
 
@@ -430,8 +431,27 @@ function planClip(clip, i, tmpDir) {
     cursor = d.t;
   });
   if (clip.end - cursor > 0.04 || !steps.length) steps.push({ kind: 'video', start: cursor, end: Math.max(clip.end, cursor + 0.1), overlay: title });
-  for (const s of steps) s.dur = s.kind === 'video' ? s.end - s.start : s.hold;
-  return steps;
+  const out = skipCuts(steps, clip.skip);
+  for (const s of out) s.dur = s.kind === 'video' ? s.end - s.start : s.hold;
+  return out;
+}
+// Weggeschnittene Bereiche (Werbung, Wiederholungen …) im Clip überspringen
+function skipCuts(steps, cuts) {
+  if (!cuts || !cuts.length) return steps;
+  const sorted = cuts.slice().sort((a, b) => a.s - b.s);
+  const inCut = (t) => sorted.some((k) => t >= k.s && t < k.e);
+  const out = [];
+  for (const s of steps) {
+    if (s.kind !== 'video') { if (!inCut(s.t)) out.push(s); continue; }
+    let t = s.start;
+    for (const k of sorted) {
+      if (k.e <= t || k.s >= s.end) continue;
+      if (k.s - t > 0.04) out.push({ ...s, start: t, end: k.s });
+      t = Math.max(t, k.e);
+    }
+    if (s.end - t > 0.04) out.push({ ...s, start: t, end: s.end });
+  }
+  return out.length ? out : steps;
 }
 
 // Laufwege eines Clips als Bildfolge für einen Videoabschnitt schreiben (fehlende Bilder = durchsichtig)

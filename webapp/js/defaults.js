@@ -8,6 +8,30 @@ function group(name, items) {
   return { id: uid('g'), name, items: items.map(([label, key]) => ({ id: uid('d'), label, key: key || '' })) };
 }
 
+// Torwart: Paraden, Gegentore, Puckspiel – und die Technik-Begriffe aus dem Torwart-Coaching
+export function goaliePanel() {
+  return {
+    id: uid('p'),
+    name: 'Torwart',
+    buttons: [
+      btn('Parade', '#2ecc71', 'p', 5, 3),
+      btn('Gegentor', '#e74c3c', 'g', 8, 4),
+      btn('Rebound', '#f1c40f', 'r', 5, 3),
+      btn('Puck festgehalten', '#2f8cff', 'f', 5, 2),
+      btn('Torwart spielt Puck', '#1abc9c', 's', 4, 4),
+      btn('Hinter dem Tor', '#9b59b6', 'h', 4, 4),
+      btn('Breakout / Pass', '#00d2ff', 'b', 3, 4),
+      btn('Torwart-Szene', '#ecf0f1', 'x', 4, 3)
+    ],
+    groups: [
+      group('Bewertung', [['gut', ''], ['verbessern', '']]),
+      group('Technik', [['Read', ''], ['Depth', ''], ['Tracking', ''], ['Centershift', ''], ['Patience', ''], ['Puckhandling', ''], ['Rebound-Kontrolle', ''], ['Positionierung', '']]),
+      group('Schussort', [['Fanghand oben', ''], ['Fanghand unten', ''], ['Stockhand oben', ''], ['Stockhand unten', ''], ['Fünfloch', '']]),
+      group('Option', [['Option A: over', ''], ['Option B: up', '']])
+    ]
+  };
+}
+
 export function defaultPanels() {
   return [
     {
@@ -53,6 +77,7 @@ export function defaultPanels() {
         group('Bewertung', [['Gut', ''], ['Verbessern', '']]),
         group('Seite', [['Vorhand', ''], ['Rückhand', '']])
       ]
-    }
+    },
+    goaliePanel()
   ];
 }

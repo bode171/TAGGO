@@ -13,8 +13,8 @@
   <link rel="icon" type="image/png" href="icon-192.png">
   <title>TAGGO</title>
   <meta name="claude:search" content="TAGGO is a video analysis app for ice hockey coaches, like Dartfish: tag scenes while a game video plays, draw and add text on the video, review clips sorted by tag, present them beside a large video, compare two videos side by side and see statistics. Dark or light look, works on tablet, phone and computer.">
-  <link rel="stylesheet" href="styles.css?v=mxok2aws">
-  <link rel="stylesheet" href="web.css?v=mxok2aws">
+  <link rel="stylesheet" href="styles.css?v=mxp4onsp">
+  <link rel="stylesheet" href="web.css?v=mxp4onsp">
 </head>
 <body>
   <header class="topbar">
@@ -75,6 +75,7 @@
               <option value="8">dick</option>
             </select>
             <button id="drawDash" title="Gestrichelt" class="toggle">┄</button>
+            <button id="drawPose" title="Skelett: Gelenke, Hände und Füße als Punkte und Linien (für Videos von vorne, z. B. Torwart)" class="toggle">🦴</button>
             <div class="sep"></div>
             <button id="drawUndo" title="Letzte Form zurück">↶</button>
             <button id="drawClear" title="Zeichnung an dieser Stelle löschen">🗑</button>
@@ -84,8 +85,10 @@
           <div class="stage" id="stage">
             <video id="video" preload="auto" crossorigin="anonymous"></video>
             <canvas id="trackCanvas"></canvas>
+            <canvas id="poseCanvas"></canvas>
             <canvas id="drawCanvas"></canvas>
             <div class="follow-bar hidden" id="followBar"></div>
+            <div class="follow-bar pose-bar hidden" id="poseBar"></div>
             <div class="stage-empty" id="stageEmpty">
               <div class="big">🎬</div>
               <div>Noch kein Video im Projekt.</div>
@@ -285,10 +288,10 @@
   <div class="modal-back hidden" id="modalBack"><div class="modal" id="modal"></div></div>
   <div class="toast hidden" id="toast"></div>
 
-  <script src="js/lizenz-web.js?v=mxok2aws"></script>
+  <script src="js/lizenz-web.js?v=mxp4onsp"></script>
 
-  <script src="js/web-api.js?v=mxok2aws"></script>
+  <script src="js/web-api.js?v=mxp4onsp"></script>
 
-  <script type="module" src="js/app.js?v=mxok2aws"></script>
+  <script type="module" src="js/app.js?v=mxp4onsp"></script>
 </body>
 </html>

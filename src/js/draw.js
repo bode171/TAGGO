@@ -16,6 +16,7 @@ function hexToRgba(hex, a) {
   return `rgba(${parseInt(f.slice(0, 2), 16)},${parseInt(f.slice(2, 4), 16)},${parseInt(f.slice(4, 6), 16)},${a})`;
 }
 
+const clampN = (v, a, b) => Math.min(b, Math.max(a, isNaN(v) ? a : v));
 function textOnColor(hex) {
   const h = String(hex || '#ffffff').replace('#', '').padEnd(6, '0');
   const r = parseInt(h.slice(0, 2), 16), g = parseInt(h.slice(2, 4), 16), b = parseInt(h.slice(4, 6), 16);
@@ -75,7 +76,8 @@ export function drawShapes(ctx, shapes, rect, selectedIndex = -1) {
         break;
       }
       case 'text': {
-        // Textfeld: mehrzeilig, Stil dark (dunkler Kasten), light (heller Kasten), color (farbiger Kasten), none (nur Schrift)
+        // Textfeld: mehrzeilig, Stil dark (dunkler Kasten), light (heller Kasten), color (farbiger Kasten), none (nur Schrift),
+        // custom (eigene Farben: Kasten bg oder 'none' = durchsichtig, Deckkraft op 0…1, Schriftfarbe fg)
         const size = Math.max(10, (s.size || 34) * k);
         const style = s.style || 'dark';
         ctx.font = `700 ${size}px "Segoe UI", system-ui, sans-serif`;
@@ -85,7 +87,8 @@ export function drawShapes(ctx, shapes, rect, selectedIndex = -1) {
         const tw = Math.max(...lines.map((l) => ctx.measureText(l).width), size * 0.5);
         const th = lineH * (lines.length - 1) + size;
         const pad = size * 0.32;
-        const bar = style === 'none' ? 0 : Math.max(3, size * 0.14);
+        const custom = style === 'custom';
+        const bar = style === 'none' || custom ? 0 : Math.max(3, size * 0.14);
         const bx = X(a) - pad - bar, by = Y(a) - pad;
         const bw = tw + pad * 2 + bar, bh = th + pad * 1.9;
         ctx.shadowBlur = 0;
@@ -98,6 +101,16 @@ export function drawShapes(ctx, shapes, rect, selectedIndex = -1) {
           ctx.fillStyle = 'rgba(255,255,255,0.92)'; ctx.fillRect(bx, by, bw, bh);
           ctx.fillStyle = s.color; ctx.fillRect(bx, by, bar, bh);
           textColor = '#111418';
+        } else if (custom) {
+          textColor = s.fg || s.color;
+          const op = s.op == null ? 0.92 : clampN(+s.op, 0, 1);
+          if (s.bg && s.bg !== 'none' && op > 0) { ctx.fillStyle = hexToRgba(s.bg, op); ctx.fillRect(bx, by, bw, bh); }
+          if (!s.bg || s.bg === 'none' || op < 0.35) {
+            // ohne (deutlichen) Kasten: dünner Rand um die Schrift, damit sie auf dem Eis lesbar bleibt
+            ctx.lineWidth = Math.max(2, size * 0.12);
+            ctx.strokeStyle = textOnColor(textColor) === '#ffffff' ? 'rgba(255,255,255,0.85)' : 'rgba(0,0,0,0.85)';
+            lines.forEach((l, j) => ctx.strokeText(l, X(a), Y(a) + j * lineH));
+          }
         } else if (style === 'color') {
           ctx.fillStyle = hexToRgba(s.color, 0.92); ctx.fillRect(bx, by, bw, bh);
           textColor = textOnColor(s.color);
@@ -283,8 +296,10 @@ export class Drawer {
         if (hit >= 0 && this.shapes[hit].type === 'text') { await this.editText(hit); return; }
         const r = this.requestText ? await this.requestText(this.lastText || null) : null;
         if (r && r.text) {
-          this.lastText = { size: r.size, style: r.style };
-          this.shapes.push({ type: 'text', pts: [p], color: this.color, size: r.size, style: r.style, text: r.text });
+          this.lastText = { size: r.size, style: r.style, bg: r.bg, fg: r.fg, op: r.op };
+          const sh = { type: 'text', pts: [p], color: this.color, size: r.size, style: r.style, text: r.text };
+          if (r.style === 'custom') Object.assign(sh, { bg: r.bg, fg: r.fg, op: r.op });
+          this.shapes.push(sh);
           this.render();
           this.onChange();
         }
@@ -354,10 +369,14 @@ export class Drawer {
   async editText(i) {
     const s = this.shapes[i];
     if (!s || !this.requestText) return;
-    const r = await this.requestText({ text: s.text, size: s.size || 34, style: s.style || 'dark', edit: true });
+    const r = await this.requestText({ text: s.text, size: s.size || 34, style: s.style || 'dark', bg: s.bg, fg: s.fg, op: s.op, edit: true });
     if (!r) return;
     if (r.delete || !r.text) this.shapes.splice(i, 1);
-    else Object.assign(s, { text: r.text, size: r.size, style: r.style });
+    else {
+      Object.assign(s, { text: r.text, size: r.size, style: r.style });
+      if (r.style === 'custom') Object.assign(s, { bg: r.bg, fg: r.fg, op: r.op });
+      else { delete s.bg; delete s.fg; delete s.op; }
+    }
     this.selected = -1;
     this.render();
     this.onChange();

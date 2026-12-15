@@ -23,6 +23,8 @@ const copy = (from, to) => fs.copyFileSync(from, path.join(OUT, to));
 copy(path.join(SRC, 'styles.css'), 'styles.css');
 copy(path.join(SRC, 'icon.png'), 'icon.png');
 for (const f of fs.readdirSync(path.join(SRC, 'js'))) if (f.endsWith('.js')) copy(path.join(SRC, 'js', f), path.join('js', f));
+// fremde Bausteine (Skelett-Erkennung: MediaPipe + Modell)
+fs.cpSync(path.join(SRC, 'vendor'), path.join(OUT, 'vendor'), { recursive: true });
 
 // Web-Teile
 fs.writeFileSync(path.join(OUT, 'js', 'web-api.js'), fs.readFileSync(path.join(WEB, 'web-api.js'), 'utf8').replace('__VERSION__', version + ' · Stand ' + stand));

@@ -146,7 +146,7 @@ export function createAnalyzer({ myColor = null } = {}) {
 // opts.opponent = true: die verfolgte Farbe ist der Gegner (eigenes Team hell) → Richtung umdrehen
 // opts.board = Ergebnis von evaluateBoard (Anzeigetafel): Tore und Bullys kommen dann von dort; opts.home = wir sind Heim
 export function evaluate(frames, opts = {}) {
-  const out = { offense: [], defense: [], faceoffs: [], goals: [], segments: [] };
+  const out = { offense: [], defense: [], faceoffs: [], goals: [], segments: [], goalie: [] };
   if (frames.length < 10) return out;
   const n = frames.length;
   const med = (arr) => { const s = arr.slice().sort((a, b) => a - b); return s.length ? s[s.length >> 1] : 0; };
@@ -243,6 +243,46 @@ export function evaluate(frames, opts = {}) {
     // kurze Lücken (< 3 s) zwischen gleichen Phasen zusammenfügen
     for (const list of [out.offense, out.defense]) {
       for (let k = list.length - 1; k > 0; k--) if (list[k].start - list[k - 1].end < 3) { list[k - 1].end = list[k].end; list.splice(k, 1); }
+    }
+
+    // ---- Torwart-Szenen: das Spiel ist ganz nah an einem Tor (äußerste ~13 % der Eisfläche) – Schüsse, Gedränge,
+    // Torwart spielt den Puck oder ist hinter dem Tor. Steht das Spiel direkt danach (Pfiff), hat er den Puck
+    // vermutlich festgehalten oder es fiel ein Tor. opts.goalie: 'mine' | 'theirs' | 'both'
+    if (opts.goalie) {
+      const ownLeft = !attackRight;   // eigenes Tor links, wenn wir nach rechts angreifen
+      const want = (rr) => {
+        const nearL = rr < 0.13, nearR = rr > 0.87;
+        if (!nearL && !nearR) return null;
+        const mine = nearL === ownLeft;
+        if (opts.goalie === 'mine' && !mine) return null;
+        if (opts.goalie === 'theirs' && mine) return null;
+        return mine ? 'mine' : 'theirs';
+      };
+      let gs = -1, gw = null;
+      const closeG = (i) => {
+        if (gs < 0) return;
+        const s = frames[a + gs].t, e = frames[a + i - 1].t;
+        if (e - s >= 1.6) {
+          // Spiel steht kurz danach still? → Puck festgehalten / Pfiff
+          let stop = false;
+          for (let k = a + i; k < Math.min(b, a + i + 5); k++) if (still(k)) { stop = true; break; }
+          out.goalie.push({ start: s, end: e, who: gw, stop });
+        }
+        gs = -1; gw = null;
+      };
+      for (let i = 0; i <= b - a; i++) {
+        const w = []; for (let k = Math.max(a, a + i - 2); k <= Math.min(b, a + i + 2); k++) w.push(r[k - a]);
+        const g = still(a + i) ? null : want(med(w));
+        if (g && g === gw) continue;
+        closeG(i);
+        if (g) { gs = i; gw = g; }
+      }
+      closeG(b - a + 1);
+      // kurze Lücken (< 3 s) zwischen Szenen am selben Tor zusammenfügen
+      for (let k = out.goalie.length - 1; k > 0; k--) {
+        const p = out.goalie[k - 1], q = out.goalie[k];
+        if (p.who === q.who && q.start - p.end < 3) { p.end = q.end; p.stop = q.stop; out.goalie.splice(k, 1); }
+      }
     }
 
     const zoneAt = (rr) => (Math.abs(rr - 0.5) < 0.09 ? 'Mitte' : zoneOf(rr) === 'off' ? 'Angriffsdrittel' : zoneOf(rr) === 'def' ? 'Verteidigungsdrittel' : 'neutrale Zone');
