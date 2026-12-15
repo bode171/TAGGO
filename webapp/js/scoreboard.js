@@ -149,7 +149,14 @@ export function evaluateBoard(samples, { step = 0.4 } = {}) {
     for (let i = 1; i < n; i++) {
       if (!out.running[i] && out.running[i - 1]) { stopFrom = i; out.stops.push(samples[i].t); }
       if (out.running[i] && !out.running[i - 1] && stopFrom >= 0 && samples[i].t - samples[stopFrom].t >= 5) {
-        out.faceoffs.push(Math.max(0, samples[i].t - 1));
+        // erste echte Änderung der Uhr nach der Pause = gut 1 s nach dem Anpfiff
+        let q = stopFrom + 1; while (q < n && !ch[q]) q++;
+        // Die Uhr muss die ganze Zeit eingefroren gewesen sein: gleiches Bild am Anfang der Pause und kurz vor dem Anlaufen.
+        // Sonst hat nur eine andere Einblendung die Uhr kurz verdeckt (z. B. Statistik, Torschützen).
+        let a = stopFrom; while (a < q && !out.visible[a]) a++;
+        let b = q - 1; while (b > a && !out.visible[b]) b--;
+        const frozen = a < b && samples[b].t - samples[a].t >= 4 && diff(samples[a].clock, samples[b].clock) < Tc;
+        if (frozen && q < n) out.faceoffs.push(Math.max(0, samples[q].t - 1.2));
       }
     }
   }

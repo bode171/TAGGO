@@ -3,7 +3,7 @@
 // was dort der Hauptprozess macht: Speichern, Videos öffnen, Export.
 (function () {
   'use strict';
-  var WEB_VERSION = '1.10.0 · Stand 15.12., 08:48';
+  var WEB_VERSION = '1.11.0 · Stand 15.12., 09:07';
 
   // ---------------------------------------------------------------- Speicher (IndexedDB)
   var dbp = null, mem = { kv: {}, videos: {} }, noDb = false;

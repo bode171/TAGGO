@@ -1,7 +1,7 @@
 {
   "name": "taggo",
   "productName": "TAGGO",
-  "version": "1.10.0",
+  "version": "1.11.0",
   "description": "Videoanalyse für Eishockey und Teamsport – taggen, zeichnen, vergleichen, exportieren",
   "main": "main.js",
   "author": "TAGGO",
