@@ -2076,7 +2076,7 @@ window.addEventListener('keydown', (e) => {
     case ']': setSpeed(1); break;
     case 'Enter': if (!F.running && F.pending.length) startFollow(); else if (S.selectedId) playClip(S.selectedId); break;
     case 'Delete':
-      if (drawer.tool === 'select' && drawer.deleteSelected()) break;
+      if (drawer.selected >= 0 && drawer.deleteSelected()) break;
       deleteSelectedClip();
       break;
     case 'Escape': setTool('none'); break;
@@ -2114,14 +2114,14 @@ $('#btnHelp').addEventListener('click', async () => {
     ['⚙ Einstellungen', 'Hell oder Dunkel, Lizenz anzeigen und ändern'],
     ['Textfeld', 'Werkzeug T: ins Video klicken = neues Textfeld, auf ein Textfeld klicken = bearbeiten'],
     ['☑ Auswahl', 'Clips frei zusammenstellen: Nummern eintippen (z. B. 2, 3, 5, 104-107) oder „Alle Clips von …“ (alle Tore, Spieler #4 …) – dann als ein Video, einzeln oder als Playlist'],
-    ['✂ Zuschneiden', 'Gelbe Griffe am Bildstreifen an Spielbeginn und -ende ziehen (Warm-up, Ehrung weg). „Pause hier wegschneiden“ für Drittelpausen. Original bleibt unverändert'],
+    ['✂ Zuschneiden', 'Gelbe Griffe am Bildstreifen an Spielbeginn und -ende ziehen (Warm-up, Ehrung weg). „✂ Bereich entfernen“: Startmarker, Endmarker, Cut – z. B. für Werbung, Wiederholungen oder Pausen. Original bleibt unverändert'],
     ['✨ Auto-Tag', 'TAGGO taggt selbst: offensiv/defensiv, Bullys, Tore. Heim = dunkles, Auswärts = helles Trikot. 📋 Anzeigetafel markieren (Tore Heim, Tore Gast, Spieluhr) macht Tore und Bullys genau. ✨-Filter zeigt nur diese Clips, 🗑 löscht alle angezeigten (Strg+Z = zurück). „Vor-/Nachlauf …“ beim Clip ändert alle Clips dieses Tags'],
     ['Follow ⌖', 'Video anhalten, Spieler antippen (oder Rahmen ziehen), Nummer/Farbe wählen. Mehrere: „+ Weiterer Spieler“, dann Verfolgen starten (Enter). Kreuz daneben = Spieler oben wählen und antippen. Esc = fertig'],
     ['Panel-Tasten', 'Jeder Tag-Button kann eine eigene Taste haben (Tag-Panels → Bearbeiten). Panel-Tasten haben Vorrang.']
   ];
   openModal(el('div', {}, [
     el('h2', { text: 'TAGGO – Hilfe' }),
-    el('p', { class: 'muted', html: 'So geht’s: <b>Projekt</b> anlegen → <b>Video hinzufügen</b> → beim Abspielen auf die <b>Tag-Buttons</b> klicken. Jeder Klick erzeugt einen Clip (Zeit davor/danach je Button einstellbar). Danach Zusätze wie Spieler oder Bewertung anklicken. Zum Zeichnen das Video anhalten und links ein Werkzeug wählen. Zeichnungen werden an dieser Stelle gespeichert und beim Abspielen gezeigt.' }),
+    el('p', { class: 'muted', html: 'So geht’s: <b>Projekt</b> anlegen → <b>Video hinzufügen</b> → beim Abspielen auf die <b>Tag-Buttons</b> klicken. Jeder Klick erzeugt einen Clip (Zeit davor/danach je Button einstellbar). Danach Zusätze wie Spieler oder Bewertung anklicken. Zum Zeichnen das Video anhalten und links ein Werkzeug wählen. Zeichnungen werden an dieser Stelle gespeichert und beim Abspielen gezeigt. Vorhandene Elemente (Pfeile, Linien, Kreise, Kegel, Textfelder) einfach anfassen und ziehen; angetippt zeigt sich eine Leiste mit <b>Entfernen</b> und <b>Mittig</b>, bei Textfeldern auch <b>Text zentriert</b>.' }),
     el('div', { class: 'help-grid' }, rows.flatMap(([k, d]) => [el('div', {}, [el('kbd', { text: k })]), el('div', { text: d })])),
     el('p', { class: 'muted small', html: WEB ? `Web-App ${esc(info.version)} · Daten im Browser dieses Geräts – zur Sicherung Projekte über „Projekt → Export“ speichern.${api.layoutInfo ? '<br>' + esc(api.layoutInfo()) : ''}` : `Version ${esc(info.version)} · ffmpeg ${info.ffmpeg ? 'bereit' : '<b style="color:#ff8a80">fehlt</b>'} · Daten: ${esc(info.dataDir)}` }),
     el('div', { class: 'actions' }, [

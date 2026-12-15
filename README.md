@@ -119,7 +119,7 @@ Auch sie startet nur mit einem Key – derselbe Keygen, dieselben Keys, ebenfall
   Werbung, Wiederholungen oder Pausen mittendrin: **„✂ Bereich entfernen“** – TAGGO führt dich: zum Anfang gehen → **„Startmarker setzen“**, zum Ende gehen →
   **„Endmarker setzen“**, dann **„✂ Cut“** (Meldung „Bereich von … bis … entfernt.“). Vertan? **„↶ Rückgängig“** nimmt die letzte Änderung zurück
   (✕ am Bereich = doch behalten, gelbe Griffe = genau anpassen). Mit der **🔍 Lupe** zeigt der Streifen 3 Minuten – sekundengenau.
-  **Drittelpause** schneidet ab der Stelle 15 Minuten weg. Clips, die über einen weggeschnittenen Bereich gehen, lassen ihn auch beim Export aus.
+  Clips, die über einen weggeschnittenen Bereich gehen, lassen ihn auch beim Export aus.
   Die Originaldatei bleibt unverändert. Beim Abspielen springt TAGGO über die ausgeblendeten Teile, die Zeitleiste zeigt nur das Spiel,
   und Auto-Tag sieht sich nur die behaltenen Teile an (schneller).
 - **Textfelder:** Dunkler, heller oder farbiger Kasten, nur Schrift – oder **🎨 Eigene Farben**: Kasten in beliebiger Farbe oder durchsichtig,

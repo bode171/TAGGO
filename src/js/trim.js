@@ -242,11 +242,6 @@ export function openTrimEditor({ v, url, openModal, closeModal, first = false })
       el('div', { class: 'actions' }, [
         rangeBtn,
         undoBtn,
-        el('button', { class: 'btn ghost', text: 'Drittelpause', title: 'Schneidet ab dieser Stelle 15 Minuten weg – mit den Griffen genau anpassen', onclick: () => {
-          const t = clamp(prev.currentTime || 0, start, end - 2);
-          snap(); mids.push({ s: t, e: Math.min(end, t + 15 * 60) });
-          render();
-        } }),
         el('button', { class: 'btn ghost', text: 'Zurücksetzen', onclick: () => { snap(); start = 0; end = dur; mids.length = 0; rng = null; render(); } }),
         el('span', { class: 'spacer' }),
         el('button', { class: 'btn', text: first ? 'Überspringen' : 'Abbrechen', onclick: () => finish(null) }),

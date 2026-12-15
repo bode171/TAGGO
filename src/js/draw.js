@@ -87,6 +87,8 @@ export function drawShapes(ctx, shapes, rect, selectedIndex = -1) {
         const tw = Math.max(...lines.map((l) => ctx.measureText(l).width), size * 0.5);
         const th = lineH * (lines.length - 1) + size;
         const pad = size * 0.32;
+        // Zeilen linksbündig oder zentriert im Kasten
+        const lx = (l) => X(a) + (s.align === 'center' ? (tw - ctx.measureText(l).width) / 2 : 0);
         const custom = style === 'custom';
         const bar = style === 'none' || custom ? 0 : Math.max(3, size * 0.14);
         const bx = X(a) - pad - bar, by = Y(a) - pad;
@@ -109,7 +111,7 @@ export function drawShapes(ctx, shapes, rect, selectedIndex = -1) {
             // ohne (deutlichen) Kasten: dünner Rand um die Schrift, damit sie auf dem Eis lesbar bleibt
             ctx.lineWidth = Math.max(2, size * 0.12);
             ctx.strokeStyle = textOnColor(textColor) === '#ffffff' ? 'rgba(255,255,255,0.85)' : 'rgba(0,0,0,0.85)';
-            lines.forEach((l, j) => ctx.strokeText(l, X(a), Y(a) + j * lineH));
+            lines.forEach((l, j) => ctx.strokeText(l, lx(l), Y(a) + j * lineH));
           }
         } else if (style === 'color') {
           ctx.fillStyle = hexToRgba(s.color, 0.92); ctx.fillRect(bx, by, bw, bh);
@@ -117,10 +119,10 @@ export function drawShapes(ctx, shapes, rect, selectedIndex = -1) {
         } else {
           ctx.lineWidth = Math.max(2, size * 0.12);
           ctx.strokeStyle = 'rgba(0,0,0,0.85)';
-          lines.forEach((l, j) => ctx.strokeText(l, X(a), Y(a) + j * lineH));
+          lines.forEach((l, j) => ctx.strokeText(l, lx(l), Y(a) + j * lineH));
         }
         ctx.fillStyle = textColor;
-        lines.forEach((l, j) => ctx.fillText(l, X(a), Y(a) + j * lineH));
+        lines.forEach((l, j) => ctx.fillText(l, lx(l), Y(a) + j * lineH));
         // Umriss merken (für Auswählen/Verschieben), wird nicht gespeichert
         Object.defineProperty(s, '_box', {
           value: { x1: (bx - rect.x) / rect.w, y1: (by - rect.y) / rect.h, x2: (bx + bw - rect.x) / rect.w, y2: (by + bh - rect.y) / rect.h },
@@ -229,6 +231,7 @@ export class Drawer {
   }
 
   setShapes(shapes, visible = true) {
+    if ((shapes || []) !== this.shapes) this.selected = -1;
     this.shapes = shapes || [];
     this.visible = visible;
     if (this.selected >= this.shapes.length) this.selected = -1;
@@ -240,9 +243,10 @@ export class Drawer {
     const c = this.ctx;
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.clearRect(0, 0, this.canvas.width, this.canvas.height);
-    if ((!this.visible && !(this.drag && this.drag.mode === 'follow')) || !this.video.videoWidth) return;
+    if ((!this.visible && !(this.drag && this.drag.mode === 'follow')) || !this.video.videoWidth) { this._placeBar(); return; }
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
-    drawShapes(c, this.shapes, this.rect(), this.tool === 'select' ? this.selected : -1);
+    drawShapes(c, this.shapes, this.rect(), this.selected);
+    this._placeBar();
     // Rahmen beim Aufziehen mit dem Follow-Werkzeug
     if (this.drag && this.drag.mode === 'follow') {
       const r = this.rect(), a = this.drag.a, b = this.drag.b;
@@ -268,6 +272,104 @@ export class Drawer {
     return -1;
   }
 
+  // Genauer Treffer (für die Zeichenwerkzeuge): nur auf der Form selbst, nicht irgendwo in ihrem Umriss –
+  // sonst könnte man in einem Rechteck oder Kreis keinen neuen Pfeil mehr anfangen
+  _hitExact(p) {
+    const r = this.rect(), ax = r.w / r.h;
+    const tol = 14 / r.h;   // etwa 14 Bildschirmpunkte
+    const dSeg = (a, b) => {
+      const vx = (b.x - a.x) * ax, vy = b.y - a.y, wx = (p.x - a.x) * ax, wy = p.y - a.y;
+      const L = vx * vx + vy * vy, t = L ? Math.max(0, Math.min(1, (wx * vx + wy * vy) / L)) : 0;
+      return Math.hypot(wx - vx * t, wy - vy * t);
+    };
+    for (let i = this.shapes.length - 1; i >= 0; i--) {
+      const s = this.shapes[i], [a, b] = s.pts;
+      let hit = false;
+      if (s.type === 'text') { const bb = shapeBox(s); hit = p.x >= bb.x1 && p.x <= bb.x2 && p.y >= bb.y1 && p.y <= bb.y2; }
+      else if (s.type === 'line' || s.type === 'arrow') hit = dSeg(a, b) < tol;
+      else if (s.type === 'free') { for (let j = 1; j < s.pts.length && !hit; j++) hit = dSeg(s.pts[j - 1], s.pts[j]) < tol; }
+      else if (s.type === 'rect') {
+        const x1 = Math.min(a.x, b.x), x2 = Math.max(a.x, b.x), y1 = Math.min(a.y, b.y), y2 = Math.max(a.y, b.y);
+        hit = [[{ x: x1, y: y1 }, { x: x2, y: y1 }], [{ x: x2, y: y1 }, { x: x2, y: y2 }], [{ x: x2, y: y2 }, { x: x1, y: y2 }], [{ x: x1, y: y2 }, { x: x1, y: y1 }]].some(([u, v]) => dSeg(u, v) < tol);
+      } else if (s.type === 'ellipse' || s.type === 'spot') {
+        const cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2, rx = Math.max(Math.abs(b.x - a.x) / 2, 1e-4), ry = Math.max(Math.abs(b.y - a.y) / 2, 1e-4);
+        const q = Math.hypot((p.x - cx) / rx, (p.y - cy) / ry);
+        // Kreis: auf dem Rand; Lichtkegel: im Ring am Boden
+        hit = s.type === 'spot' ? q <= 1.15 : Math.abs(q - 1) * Math.min(rx * ax, ry) < tol;
+      }
+      if (hit) return i;
+    }
+    return -1;
+  }
+
+  // Kleine Leiste am ausgewählten Element: Entfernen, Mittig, (Text) zentriert / bearbeiten
+  _bar() {
+    if (this.barEl) return this.barEl;
+    const b = this.barEl = document.createElement('div');
+    b.className = 'draw-selbar hidden';
+    const btn = (text, title, fn) => {
+      const x = document.createElement('button');
+      x.className = 'btn small'; x.textContent = text; x.title = title;
+      x.addEventListener('pointerdown', (e) => e.stopPropagation());
+      x.addEventListener('click', (e) => { e.stopPropagation(); fn(); });
+      b.append(x); return x;
+    };
+    this.barBtns = {
+      del: btn('🗑 Entfernen', 'Dieses Element entfernen (Entf)', () => this.deleteSelected()),
+      mid: btn('↔ Mittig', 'Waagerecht in die Bildmitte schieben', () => this._center()),
+      align: btn('≡ Text zentriert', 'Zeilen im Textfeld zentrieren / linksbündig', () => this._toggleAlign()),
+      edit: btn('✎ Text ändern', 'Text, Größe und Farben ändern', () => { const i = this.selected; if (i >= 0) { this.onBegin(); this.editText(i); } })
+    };
+    b.addEventListener('pointerdown', (e) => e.stopPropagation());
+    this.canvas.parentElement.append(b);
+    return b;
+  }
+  _placeBar() {
+    const b = this._bar();
+    const s = this.selected >= 0 && this.visible ? this.shapes[this.selected] : null;
+    if (!s || (this.drag && this.drag.mode === 'move' && this.drag.moved)) { b.classList.add('hidden'); return; }
+    const isText = s.type === 'text';
+    this.barBtns.align.style.display = isText ? '' : 'none';
+    this.barBtns.edit.style.display = isText ? '' : 'none';
+    this.barBtns.align.textContent = s.align === 'center' ? '≡ Linksbündig' : '≡ Text zentriert';
+    b.classList.remove('hidden');
+    const r = this.rect(), bb = shapeBox(s), box = this.canvas.parentElement.getBoundingClientRect();
+    const bw = b.offsetWidth || 200, bh = b.offsetHeight || 30;
+    let x = r.x + ((bb.x1 + bb.x2) / 2) * r.w - bw / 2;
+    let y = r.y + Math.max(0, bb.y1) * r.h - bh - 12;
+    if (y < 4) y = r.y + Math.min(1, bb.y2) * r.h + 12;
+    x = Math.max(4, Math.min(box.width - bw - 4, x));
+    y = Math.max(4, Math.min(box.height - bh - 4, y));
+    b.style.left = x + 'px'; b.style.top = y + 'px';
+  }
+  // Änderung am ausgewählten Element beginnen (Rückgängig-Schritt); liefert das Element oder null
+  _beginSel() {
+    const s = this.shapes[this.selected]; if (!s) return null;
+    this.onBegin();
+    const i = this.shapes.indexOf(s);
+    this.selected = i;
+    return i >= 0 ? s : null;
+  }
+  _center() {
+    const s = this._beginSel(); if (!s) return;
+    const bb = shapeBox(s), dx = 0.5 - (bb.x1 + bb.x2) / 2;
+    s.pts.forEach((q) => { q.x += dx; });
+    this.render(); this.onChange();
+  }
+  _toggleAlign() {
+    if (this.shapes[this.selected]?.type !== 'text') return;
+    const s = this._beginSel(); if (!s) return;
+    if (s.align === 'center') delete s.align; else s.align = 'center';
+    this.render(); this.onChange();
+  }
+  // Element anfassen: ziehen = verschieben; nur antippen = auswählen (Textfeld mit dem Text-Werkzeug: bearbeiten)
+  _grab(i, p, e) {
+    this.selected = i;
+    this.drag = { mode: 'move', last: p, start: p, moved: false, shape: this.shapes[i], tool: this.tool };
+    this.canvas.setPointerCapture(e.pointerId);
+    this.render();
+  }
+
   _bind() {
     const cv = this.canvas;
     cv.addEventListener('pointerdown', async (e) => {
@@ -280,20 +382,20 @@ export class Drawer {
         return;
       }
       if (this.tool === 'select') {
-        this.selected = this._hit(p);
-        if (this.selected >= 0) {
-          this.drag = { mode: 'move', last: p };
-          cv.setPointerCapture(e.pointerId);
-        }
-        this.render();
+        const i = this._hit(p);
+        if (i >= 0) this._grab(i, p, e); else { this.selected = -1; this.render(); }
         return;
       }
+      // mit jedem Zeichenwerkzeug: auf ein vorhandenes Element tippen = anfassen (verschieben), sonst neu zeichnen
+      if (this.visible) {
+        const i = this._hitExact(p);
+        if (i >= 0) { this._grab(i, p, e); return; }
+      }
+      if (this.selected >= 0) { this.selected = -1; this.render(); }
       this.onBegin();
       if (!this.visible) { this.visible = true; }
       if (this.tool === 'text') {
-        // Klick auf ein vorhandenes Textfeld = bearbeiten, sonst neues Textfeld
-        const hit = this._hit(p);
-        if (hit >= 0 && this.shapes[hit].type === 'text') { await this.editText(hit); return; }
+        // neues Textfeld (ein vorhandenes wird oben schon angefasst)
         const r = this.requestText ? await this.requestText(this.lastText || null) : null;
         if (r && r.text) {
           this.lastText = { size: r.size, style: r.style, bg: r.bg, fg: r.fg, op: r.op };
@@ -329,9 +431,20 @@ export class Drawer {
           s.pts[1] = p;
         }
       } else if (this.drag.mode === 'move' && this.selected >= 0) {
-        const dx = p.x - this.drag.last.x, dy = p.y - this.drag.last.y;
-        this.shapes[this.selected].pts.forEach((q) => { q.x += dx; q.y += dy; });
-        this.drag.last = p;
+        const d = this.drag;
+        if (!d.moved) {
+          const r = this.rect();
+          if (Math.hypot((p.x - d.start.x) * r.w, (p.y - d.start.y) * r.h) < 4) return;   // noch kein Ziehen, nur Antippen
+          // erst beim Ziehen gilt es als Änderung (Rückgängig-Schritt, Zeichnung an dieser Stelle)
+          d.moved = true;
+          this.onBegin();
+          const i = this.shapes.indexOf(d.shape);
+          if (i < 0) { this.drag = null; this.selected = -1; this.render(); return; }
+          this.selected = i;
+        }
+        const dx = p.x - d.last.x, dy = p.y - d.last.y;
+        d.shape.pts.forEach((q) => { q.x += dx; q.y += dy; });
+        d.last = p;
       }
       this.render();
     });
@@ -348,6 +461,13 @@ export class Drawer {
         if (this.onFollow) this.onFollow(p, box);
         return;
       }
+      if (d.mode === 'move') {
+        this.render();
+        if (d.moved) this.onChange();
+        // Textfeld mit dem Text-Werkzeug nur angetippt = bearbeiten
+        else if (d.tool === 'text' && d.shape.type === 'text') { const i = this.shapes.indexOf(d.shape); if (i >= 0) { this.onBegin(); this.editText(i); } }
+        return;
+      }
       if (d.mode === 'draw') {
         const s = d.shape;
         const tiny = s.type === 'free' ? s.pts.length < 2 : Math.hypot(s.pts[1].x - s.pts[0].x, s.pts[1].y - s.pts[0].y) < 0.006;
@@ -360,8 +480,8 @@ export class Drawer {
     cv.addEventListener('pointercancel', end);
     // Doppelklick auf ein Textfeld (Auswahl-Werkzeug) = Text bearbeiten
     cv.addEventListener('dblclick', async (e) => {
-      if (this.tool !== 'select') return;
-      const i = this._hit(this._pt(e));
+      if (this.tool === 'none' || this.tool === 'follow' || this.tool === 'text') return;
+      const p = this._pt(e), i = this.tool === 'select' ? this._hit(p) : this._hitExact(p);
       if (i >= 0 && this.shapes[i].type === 'text') { this.onBegin(); await this.editText(i); }
     });
   }
@@ -392,6 +512,7 @@ export class Drawer {
 
   deleteSelected() {
     if (this.selected < 0) return false;
+    if (!this._beginSel()) return false;
     this.shapes.splice(this.selected, 1);
     this.selected = -1;
     this.render();
