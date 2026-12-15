@@ -123,12 +123,16 @@ Auch sie startet nur mit einem Key – derselbe Keygen, dieselben Keys, ebenfall
   Über **☑ Auswahl** Nummern eintippen, z. B. `2, 3, 5, 11, 104-107`, oder auf **„Alle Clips von …“** tippen: alle Tore, alle Bullys,
   alle Clips von Spieler #4, Favoriten oder die gerade gefilterten Clips (z. B. Filter „Tor“ + „#4“ = nur die Tore von #4). Nochmal tippen nimmt sie wieder heraus.
   Dann **„Als ein Video“** (zusammengeschnitten), **„Einzeln speichern“** oder **▶︎ Abspielen**. Auf dem iPad öffnet sich danach das Teilen-Fenster.
-- **✨ Auto-Tag (Beta):** Oben neben „Video hinzufügen“. Trikotfarbe des eigenen Teams wählen (am besten im Video antippen),
-  auswählen, was gesucht wird: **offensiv/defensiv**, **Bullys** (mit Ort: Mitte, Angriffs-/Verteidigungsdrittel, neutrale Zone)
-  und **Tor/Gegentor**. TAGGO sieht sich dann das ganze Video an (am PC ca. 5–15 Minuten pro Spiel). Unten läuft ein Balken mit
-  Restzeit; die Clips erscheinen schon während der Analyse. **Abbrechen** behält, was bis dahin gefunden wurde.
-  - Die Spielrichtung erkennt TAGGO am eigenen Torwart, für jedes Drittel neu (Seitenwechsel).
-  - Tore sind nur **Vorschläge** (gelb markiert): Ein Mittelbully mitten im Drittel deutet auf ein Tor – kann aber auch nach einer Fehlentscheidung kommen. Bitte kurz prüfen.
+- **✨ Auto-Tag (Beta):** Oben neben „Video hinzufügen“. Wählen: **Wir spielen Heim (dunkles Trikot) oder Auswärts (helles Trikot)** –
+  eine genaue Trikotfarbe ist nur nötig, wenn hell/dunkel nicht passt. Dann auswählen, was gesucht wird: **offensiv/defensiv**,
+  **Bullys** (mit Ort: Mitte, Angriffs-/Verteidigungsdrittel, neutrale Zone) und **Tor/Gegentor**. TAGGO sieht sich dann das ganze Video an
+  (am PC ca. 5–15 Minuten pro Spiel). Unten läuft ein Balken mit Restzeit; die Clips erscheinen schon während der Analyse. **Abbrechen** behält, was bis dahin gefunden wurde.
+  - **📋 Anzeigetafel markieren (empfohlen):** Auf einem Standbild nacheinander die **Tor-Zahl des Heimteams**, die **des Gastteams** und (falls eingeblendet)
+    die **Spieluhr** antippen oder einen Rahmen darum ziehen. Funktioniert mit jeder Liga und jeder Einblendung – TAGGO muss die Ziffern nicht lesen,
+    es sieht nur, wann sie sich ändern: Ändert sich die Tor-Zahl dauerhaft, ist das ein **Tor** (und man weiß, für wen). Läuft die Spieluhr nach einer
+    Unterbrechung wieder an, ist das ein **Bully**. Einblendungen, Logos und Wiederholungen werden herausgefiltert. Die Markierung wird für die nächsten Spiele gemerkt.
+  - Die Spielrichtung erkennt TAGGO am Torwart des dunklen Teams (bzw. der gewählten Farbe), für jedes Drittel neu (Seitenwechsel).
+  - Ohne Anzeigetafel sind Tore nur **Vorschläge** (gelb markiert): Ein Mittelbully mitten im Drittel deutet auf ein Tor. Bitte kurz prüfen.
   - Automatische Clips haben ein ✨. Der ✨-Filter zeigt nur diese. Mit 🗑 neben den Filtern werden **alle gerade angezeigten Clips** gelöscht
     (z. B. Filter „Bully“ + ✨ = alle automatischen Bullys). Strg+Z macht es rückgängig. Einzelne Clips wie immer mit Entf.
   - **Vor-/Nachlauf …** (unten beim markierten Clip): ändert Sekunden davor/danach für **alle Clips dieses Tags** auf einmal – so sieht man, wie eine Situation entstanden ist.

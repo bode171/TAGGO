@@ -9,6 +9,7 @@ import { initStats, buildCsv, buildReportHtml } from './stats.js';
 import { initPanelEditor } from './panels.js';
 import { initPresent } from './present.js';
 import { createAnalyzer, evaluate, grabFrames, sampleColor, STEP } from './autotag.js';
+import { evaluateBoard, TAP_W, TAP_H } from './scoreboard.js';
 import { openTrimEditor, cutAt, keptRanges, normCuts } from './trim.js';
 import { ensureNos, openPicker } from './pick.js';
 
@@ -1828,7 +1829,7 @@ $('#btnHelp').addEventListener('click', async () => {
     ['Textfeld', 'Werkzeug T: ins Video klicken = neues Textfeld, auf ein Textfeld klicken = bearbeiten'],
     ['☑ Auswahl', 'Clips frei zusammenstellen: Nummern eintippen (z. B. 2, 3, 5, 104-107) oder „Alle Clips von …“ (alle Tore, Spieler #4 …) – dann als ein Video, einzeln oder als Playlist'],
     ['✂ Zuschneiden', 'Gelbe Griffe am Bildstreifen an Spielbeginn und -ende ziehen (Warm-up, Ehrung weg). „Pause hier wegschneiden“ für Drittelpausen. Original bleibt unverändert'],
-    ['✨ Auto-Tag', 'TAGGO taggt selbst: offensiv/defensiv, Bullys, Tor-Vorschläge. ✨-Filter zeigt nur diese Clips, 🗑 löscht alle angezeigten (Strg+Z = zurück). „Vor-/Nachlauf …“ beim Clip ändert alle Clips dieses Tags'],
+    ['✨ Auto-Tag', 'TAGGO taggt selbst: offensiv/defensiv, Bullys, Tore. Heim = dunkles, Auswärts = helles Trikot. 📋 Anzeigetafel markieren (Tore Heim, Tore Gast, Spieluhr) macht Tore und Bullys genau. ✨-Filter zeigt nur diese Clips, 🗑 löscht alle angezeigten (Strg+Z = zurück). „Vor-/Nachlauf …“ beim Clip ändert alle Clips dieses Tags'],
     ['Follow ⌖', 'Video anhalten, Spieler antippen (oder Rahmen ziehen), Nummer/Farbe wählen. Mehrere: „+ Weiterer Spieler“, dann Verfolgen starten (Enter). Kreuz daneben = Spieler oben wählen und antippen. Esc = fertig'],
     ['Panel-Tasten', 'Jeder Tag-Button kann eine eigene Taste haben (Tag-Panels → Bearbeiten). Panel-Tasten haben Vorrang.']
   ];
@@ -1885,11 +1886,113 @@ function pickColorFromVideo() {
   });
 }
 
+// Anzeigetafel markieren: auf einem Standbild die Felder für Heim-Tore, Gast-Tore und (optional) die Spieluhr antippen
+// oder aufziehen. Liefert { home, away, clock } in Anteilen des Bildes (0…1) oder null.
+const BOARD_STEPS = [
+  { k: 'home', name: 'Tore Heimteam', color: '#2f8cff', help: 'Tippe auf die <b>Tor-Zahl des Heimteams</b> (oder zieh einen Rahmen darum).' },
+  { k: 'away', name: 'Tore Gastteam', color: '#e74c3c', help: 'Tippe auf die <b>Tor-Zahl des Gastteams</b>.' },
+  { k: 'clock', name: 'Spieluhr (optional)', color: '#f1c40f', help: 'Tippe auf die <b>Spieluhr</b> – am besten auf die Sekunden. Keine Uhr eingeblendet? Dann „Fertig“.' }
+];
+const BOARD_VIEWS = [['tl', 'Oben links'], ['tr', 'Oben rechts'], ['all', 'Ganzes Bild'], ['bl', 'Unten links'], ['br', 'Unten rechts']];
+function markBoard(start = null) {
+  return new Promise((resolve) => {
+    pause();
+    const boxes = { home: null, away: null, clock: null, ...(start || {}) };
+    let step = BOARD_STEPS.findIndex((s) => !boxes[s.k]); if (step < 0) step = 0;
+    let view = S.settings.boardView || 'tl';
+    const snap = document.createElement('canvas');
+    const cv = el('canvas', { class: 'board-cv' });
+    const g = cv.getContext('2d');
+    const help = el('p', { class: 'board-help' });
+    const chips = el('div', { class: 'row' });
+    const viewSel = el('select', {}, BOARD_VIEWS.map(([k, n]) => el('option', { value: k, text: n, selected: k === view })));
+    const timeLbl = el('span', { class: 'muted small' });
+    const okBtn = el('button', { class: 'btn primary', text: 'Fertig' });
+    const region = () => ({ tl: [0, 0, 0.5, 0.5], tr: [0.5, 0, 0.5, 0.5], bl: [0, 0.5, 0.5, 0.5], br: [0.5, 0.5, 0.5, 0.5], all: [0, 0, 1, 1] }[view]);
+    const takeSnap = () => {
+      snap.width = video.videoWidth || 1280; snap.height = video.videoHeight || 720;
+      snap.getContext('2d').drawImage(video, 0, 0, snap.width, snap.height);
+      timeLbl.textContent = fmtTime(video.currentTime, false);
+      draw();
+    };
+    function draw() {
+      const [rx, ry, rw, rh] = region();
+      const asp = (rh * snap.height) / (rw * snap.width);
+      const W = Math.min(860, window.innerWidth * 0.86, (window.innerHeight * 0.5) / asp);   // Knöpfe darunter bleiben sichtbar
+      cv.width = Math.round(W); cv.height = Math.round(W * asp);
+      g.drawImage(snap, rx * snap.width, ry * snap.height, rw * snap.width, rh * snap.height, 0, 0, cv.width, cv.height);
+      for (const st of BOARD_STEPS) {
+        const b = boxes[st.k]; if (!b) continue;
+        const x = (b.x - rx) / rw * cv.width, y = (b.y - ry) / rh * cv.height, w = b.w / rw * cv.width, h = b.h / rh * cv.height;
+        g.lineWidth = 3; g.strokeStyle = st.color; g.strokeRect(x, y, w, h);
+      }
+      chips.innerHTML = '';
+      BOARD_STEPS.forEach((st, i) => chips.appendChild(el('button', { class: 'chip' + (i === step ? ' on' : ''), style: { borderColor: st.color }, onclick: () => { step = i; draw(); } },
+        [(boxes[st.k] ? '✓ ' : '') + st.name])));
+      help.innerHTML = BOARD_STEPS[step].help;
+      okBtn.disabled = !(boxes.home && boxes.away);
+    }
+    // Tippen = Feld in Standardgröße, Ziehen = eigener Rahmen
+    let down = null;
+    const toNorm = (e) => { const r = cv.getBoundingClientRect(); const [rx, ry, rw, rh] = region(); return { x: rx + (e.clientX - r.left) / r.width * rw, y: ry + (e.clientY - r.top) / r.height * rh, px: e.clientX, py: e.clientY }; };
+    cv.addEventListener('pointerdown', (e) => { down = toNorm(e); cv.setPointerCapture(e.pointerId); });
+    cv.addEventListener('pointerup', (e) => {
+      if (!down) return;
+      const up = toNorm(e), k = BOARD_STEPS[step].k;
+      if (Math.hypot(up.px - down.px, up.py - down.py) > 10) {
+        boxes[k] = { x: Math.min(down.x, up.x), y: Math.min(down.y, up.y), w: Math.abs(up.x - down.x), h: Math.abs(up.y - down.y) };
+      } else {
+        const w = k === 'clock' ? TAP_W.clock : TAP_W.score;
+        boxes[k] = { x: Math.max(0, up.x - w / 2), y: Math.max(0, up.y - TAP_H / 2), w, h: TAP_H };
+      }
+      down = null;
+      const next = BOARD_STEPS.findIndex((s, i) => i > step && !boxes[s.k]);
+      if (next >= 0) step = next;
+      draw();
+    });
+    viewSel.addEventListener('change', () => { view = viewSel.value; S.settings.boardView = view; saveSettings(); draw(); });
+    const jump = (d) => { seek(clamp(video.currentTime + d, 0, duration())); video.addEventListener('seeked', takeSnap, { once: true }); };
+    let done = false;
+    const finish = (val) => { if (done) return; done = true; closeModal._onClose = null; closeModal(); resolve(val); };
+    okBtn.addEventListener('click', () => finish(boxes));
+    openModal(el('div', { class: 'board-dlg' }, [
+      el('h2', { text: '📋 Anzeigetafel markieren' }),
+      el('p', { class: 'muted small', text: 'Damit erkennt TAGGO Tore (und für wen) sicher und Bullys an der Spieluhr. Ist die Anzeige gerade nicht zu sehen, mit „10 s“ weiterspringen. Wird bei derselben Übertragung für die nächsten Spiele gemerkt.' }),
+      chips, help,
+      el('div', { class: 'row' }, [
+        el('button', { class: 'btn small', text: '◀ 10 s', onclick: () => jump(-10) }),
+        el('button', { class: 'btn small', text: '10 s ▶', onclick: () => jump(10) }),
+        el('button', { class: 'btn small', text: '1 Min ▶', onclick: () => jump(60) }),
+        timeLbl, el('span', { class: 'spacer' }), el('span', { class: 'muted small', text: 'Ansicht' }), viewSel
+      ]),
+      cv,
+      el('div', { class: 'actions' }, [
+        el('button', { class: 'btn', text: 'Abbrechen', onclick: () => finish(null) }),
+        el('button', { class: 'btn', text: 'Alles neu', onclick: () => { boxes.home = boxes.away = boxes.clock = null; step = 0; draw(); } }),
+        okBtn
+      ])
+    ]));
+    const m = $('#modal'); m.style.width = 'min(920px, 94vw)'; m.style.maxWidth = '94vw';
+    takeSnap();
+    closeModal._onClose = () => { if (!done) { done = true; resolve(null); } };
+  });
+}
+
 function openAutoTag(preset = {}) {
   const v = currentVideo();
   if (!v || S.missing || !duration()) { toast('Bitte zuerst ein Video laden.'); return; }
   if (AT.run) { toast('Die automatische Analyse läuft schon.'); return; }
-  const st = { color: preset.color || S.settings.autoColor || AUTO_COLORS[0], phases: preset.phases ?? true, faceoffs: preset.faceoffs ?? true, goals: preset.goals ?? true };
+  const st = {
+    color: preset.color || S.settings.autoColor || AUTO_COLORS[0],
+    exact: preset.exact ?? !!S.settings.autoExact,
+    home: preset.home ?? (S.settings.autoHome !== false),
+    board: preset.board !== undefined ? preset.board : (v.board || S.settings.autoBoard || null),
+    phases: preset.phases ?? true, faceoffs: preset.faceoffs ?? true, goals: preset.goals ?? true
+  };
+  const reopen = (extra) => openAutoTag({ ...st, ...extra });
+  // Heim / Auswärts
+  const sideBtn = (home, text) => el('button', { class: 'btn' + (st.home === home ? ' primary' : ''), text, onclick: () => reopen({ home }) });
+  // genaue Trikotfarbe (optional)
   const sw = el('div', { class: 'row' });
   const colorInp = el('input', { type: 'color', value: st.color, title: 'Eigene Farbe wählen' });
   const drawSw = () => {
@@ -1904,16 +2007,33 @@ function openAutoTag(preset = {}) {
   };
   colorInp.addEventListener('input', () => { st.color = colorInp.value; drawSw(); });
   drawSw();
+  sw.style.display = st.exact ? '' : 'none';
+  const exactChk = el('input', { type: 'checkbox', checked: st.exact, onchange: (e) => { st.exact = e.target.checked; sw.style.display = st.exact ? '' : 'none'; } });
+  const b = st.board;
   const chk = (key, text) => el('label', { class: 'chk' }, [el('input', { type: 'checkbox', checked: st[key], onchange: (e) => { st[key] = e.target.checked; } }), text]);
   openModal(el('div', { class: 'auto-dlg' }, [
     el('h2', { text: '✨ Automatisch taggen (Beta)' }),
     el('p', { class: 'muted', html: `TAGGO sieht sich <b>${esc(v.name)}</b> an und legt die Clips selbst an. Du kannst danach jeden Clip prüfen, löschen oder Vor-/Nachlauf ändern.` }),
-    el('div', { class: 'row' }, [el('span', { class: 'lbl', text: 'Trikotfarbe deines Teams' }), sw]),
-    el('p', { class: 'muted small', text: 'Am genauesten: Video an einer Stelle anhalten, an der ein eigener Spieler gut zu sehen ist, und „Im Video antippen“. Die Spielrichtung erkennt TAGGO selbst am eigenen Torwart – auch den Seitenwechsel nach jedem Drittel.' }),
+    el('div', { class: 'row' }, [el('span', { class: 'lbl', text: 'Wir spielen' }), sideBtn(true, '🏠 Heim – dunkles Trikot'), sideBtn(false, '🚌 Auswärts – helles Trikot')]),
+    el('label', { class: 'chk muted small' }, [exactChk, 'Trikotfarbe genau angeben (nur nötig, wenn hell/dunkel nicht passt)']),
+    sw,
+    el('div', { class: 'row' }, [
+      el('span', { class: 'lbl', text: 'Anzeigetafel' }),
+      el('span', { html: b ? `✓ markiert${b.clock ? ' (mit Spieluhr)' : ' (ohne Spieluhr)'}` : '<span class="muted">nicht markiert</span>' }),
+      el('button', { class: 'btn small', text: b ? 'Ändern' : '📋 Markieren', onclick: async () => {
+        closeModal();
+        const nb = await markBoard(b);
+        reopen({ board: nb || b });
+      } }),
+      b ? el('button', { class: 'btn small ghost', text: 'Entfernen', onclick: () => reopen({ board: null }) }) : null
+    ]),
+    el('p', { class: 'muted small', text: b
+      ? 'Tore kommen von der Anzeige (sicher, mit Team). Bullys: ' + (b.clock ? 'wenn die Spieluhr wieder anläuft.' : 'aus dem Bild (ohne Uhr ungenauer).')
+      : 'Tipp: Mit markierter Anzeigetafel (Spielstand, Spieluhr) erkennt TAGGO Tore und Bullys viel genauer. Ohne sind Tore nur grobe Vorschläge.' }),
     el('div', {}, [
       chk('phases', 'Mein Team offensiv / defensiv'),
       chk('faceoffs', 'Alle Bullys (mit Ort)'),
-      chk('goals', 'Tor und Gegentor (als Vorschlag zum Prüfen)')
+      chk('goals', 'Tor und Gegentor')
     ]),
     el('p', { class: 'muted small', text: `Dauer etwa ${WEB ? '15–40' : '5–15'} Minuten pro Spiel. Du siehst den Fortschritt unten und kannst jederzeit abbrechen – Gefundenes bleibt erhalten.${WEB ? ' TAGGO dabei geöffnet und den Bildschirm an lassen.' : ''}` }),
     el('div', { class: 'actions' }, [
@@ -1921,7 +2041,8 @@ function openAutoTag(preset = {}) {
       el('button', { class: 'btn primary', text: '✨ Starten', onclick: () => {
         if (!st.phases && !st.faceoffs && !st.goals) { toast('Bitte mindestens eine Sache auswählen.'); return; }
         closeModal();
-        S.settings.autoColor = st.color; saveSettings();
+        Object.assign(S.settings, { autoColor: st.color, autoExact: st.exact, autoHome: st.home, autoBoard: st.board }); saveSettings();
+        v.board = st.board || undefined; saveProject();
         runAutoTag(v, st);
       } })
     ])
@@ -1960,7 +2081,11 @@ async function runAutoTag(v, st) {
     against: st.goals && autoButton('Gegentor', '#e74c3c', 15, 5)
   };
   const dur = v.duration || duration();
-  const az = createAnalyzer({ myColor: st.color });
+  // genaue Farbe → eigenes Team verfolgen; sonst das dunkle Team (bei Auswärts = Gegner, Richtung wird umgedreht)
+  const az = createAnalyzer({ myColor: st.exact ? st.color : null });
+  const evalOpts = { opponent: !st.exact && !st.home, home: st.home };
+  const boardSamples = [];
+  const evalAll = () => evaluate(az.frames(), { ...evalOpts, board: st.board && boardSamples.length ? evaluateBoard(boardSamples, { step: STEP }) : null });
   const t0 = performance.now();
   let found = { fo: 0, goals: 0, off: 0, def: 0 };
 
@@ -1976,12 +2101,12 @@ async function runAutoTag(v, st) {
     };
     if (btns.off) for (const p of res.offense) mk(btns.off, p.start, p.start, p.end);
     if (btns.def) for (const p of res.defense) mk(btns.def, p.start, p.start, p.end);
-    if (btns.fo) for (const f of res.faceoffs) mk(btns.fo, f.t, f.t, f.t, { desc: [{ g: 'Bully-Ort', v: f.zone }] });
-    if (btns.goal) for (const g of res.goals) mk(g.mine ? btns.goal : btns.against, g.t, g.t, g.t, { check: true, note: 'Vorschlag – bitte prüfen' });
+    if (btns.fo) for (const f of res.faceoffs) mk(btns.fo, f.t, f.t, f.t, { desc: f.zone ? [{ g: 'Bully-Ort', v: f.zone }] : [] });
+    if (btns.goal) for (const g of res.goals) mk(g.mine ? btns.goal : btns.against, g.t, g.t, g.t, g.board ? {} : { check: true, note: 'Vorschlag – bitte prüfen' });
     found = { fo: res.faceoffs.length, goals: res.goals.length, off: res.offense.length, def: res.defense.length };
     renderClipList(); refreshFilters(); timeline.render();
   };
-  const summary = () => [st.faceoffs ? `${found.fo} Bullys` : '', st.goals ? `${found.goals} Tor-Vorschläge` : '', st.phases ? `${found.off} offensiv, ${found.def} defensiv` : ''].filter(Boolean).join(' · ');
+  const summary = () => [st.faceoffs ? `${found.fo} Bullys` : '', st.goals ? `${found.goals} ${st.board ? 'Tore' : 'Tor-Vorschläge'}` : '', st.phases ? `${found.off} offensiv, ${found.def} defensiv` : ''].filter(Boolean).join(' · ');
 
   let lastEval = 0, error = null;
   try {
@@ -1989,18 +2114,19 @@ async function runAutoTag(v, st) {
     const ranges = cutsOf(v) ? keptRanges(v.cuts, dur) : [{ s: 0, e: dur }];
     const total = ranges.reduce((a, r) => a + r.e - r.s, 0) || dur;
     const doneBefore = (t) => ranges.reduce((a, r) => a + Math.max(0, Math.min(t, r.e) - r.s), 0);
-    for await (const fr of grabFrames(url, { ranges, step: STEP, signal: ctl.signal })) {
+    for await (const fr of grabFrames(url, { ranges, step: STEP, signal: ctl.signal, boxes: st.board })) {
       az.push(fr.t, fr.data);
+      if (fr.board) boardSamples.push(fr.board);
       const p = doneBefore(fr.t) / total;
       const el2 = (performance.now() - t0) / 1000;
       const rest = p > 0.02 ? Math.max(0, el2 / p - el2) : 0;
       const restTxt = p > 0.02 ? (rest > 90 ? `noch ca. ${Math.round(rest / 60)} Min` : `noch ca. ${Math.max(5, Math.round(rest / 5) * 5)} s`) : 'Restzeit wird berechnet …';
       // alle ~3 Spielminuten Zwischenstand auswerten (Clips erscheinen schon während der Analyse)
-      if (fr.t - lastEval > 180) { lastEval = fr.t; apply(evaluate(az.frames())); }
+      if (fr.t - lastEval > 180) { lastEval = fr.t; apply(evalAll()); }
       bar.set(p, `Bei ${fmtTime(fr.t, false)} von ${fmtTime(dur, false)} · ${summary() || 'sucht …'} · ${restTxt}`);
     }
   } catch (e) { error = e; }
-  try { apply(evaluate(az.frames())); } catch (e) { error = error || e; }
+  try { apply(evalAll()); } catch (e) { error = error || e; }
   bar.remove();
   AT.run = null;
   saveProject();

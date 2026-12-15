@@ -417,3 +417,11 @@ body.picking-color .stage { cursor: crosshair; }
 .pick-dlg .pick-row .bar { height: 20px; border-radius: 2px; }
 .pick-dlg .pick-sum { margin-top: 10px; font-weight: 600; }
 .pick-dlg .actions .spacer { flex: 1; }
+
+/* Anzeigetafel markieren */
+.board-dlg { display: flex; flex-direction: column; gap: 8px; }
+.board-dlg .row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.board-dlg .row .spacer { flex: 1; }
+.board-dlg .chip { border-width: 2px; color: var(--text); }
+.board-dlg .board-help { margin: 2px 0; font-size: 14px; }
+.board-dlg .board-cv { max-width: 100%; align-self: center; border-radius: 6px; cursor: crosshair; touch-action: none; background: #000; }

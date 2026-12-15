@@ -16,6 +16,8 @@
 //
 // Die Rechnungen (analyze…) sind reine Funktionen ohne Browser – sie lassen sich in Node testen.
 
+import { BOX } from './scoreboard.js';
+
 export const FW = 160, FH = 90;      // Größe der Analysebilder
 export const STEP = 0.4;             // Abstand der Analysebilder in Sekunden
 
@@ -26,7 +28,13 @@ export function hexToRgb(hex) {
   return [parseInt(f.slice(0, 2), 16), parseInt(f.slice(2, 4), 16), parseInt(f.slice(4, 6), 16)];
 }
 // Ähnlichkeit zur Trikotfarbe: Farbton zählt stärker als Helligkeit (Hallenlicht schwankt)
+// Ohne genaue Farbe: „dunkles Trikot“ (Heimteam). Spielt das eigene Team hell, verfolgt TAGGO das dunkle
+// Team (den Gegner) und dreht die Richtung um – weiße Trikots auf weißem Eis sind kaum zu unterscheiden.
+function darkMatcher() {
+  return (r, g, b) => (r * 77 + g * 151 + b * 28) >> 8 < 95;
+}
 function colorMatcher(rgb) {
+  if (!rgb) return darkMatcher();
   const [R, G, B] = rgb;
   const sum = R + G + B + 1;
   const cr = R / sum, cg = G / sum;
@@ -45,13 +53,13 @@ function colorMatcher(rgb) {
 
 // ------------------------------------------------------------------ ein Bild
 // rgba: Uint8ClampedArray (FW×FH×4). Liefert Grauwerte und Maske der Trikotfarbe.
-function prep(rgba, match) {
-  const n = FW * FH;
+function prep(rgba, match, yMin = 0) {
+  const n = FW * FH, i0 = yMin * FW;
   const gray = new Uint8Array(n), mine = new Uint8Array(n);
   for (let i = 0, o = 0; i < n; i++, o += 4) {
     const r = rgba[o], g = rgba[o + 1], b = rgba[o + 2];
     gray[i] = (r * 77 + g * 151 + b * 28) >> 8;
-    mine[i] = match(r, g, b) ? 1 : 0;
+    mine[i] = i >= i0 && match(r, g, b) ? 1 : 0;
   }
   return { gray, mine };
 }
@@ -90,14 +98,16 @@ function shift(a, b, prev = 0) {
 }
 
 // ------------------------------------------------------------------ Analyse über das ganze Video
-export function createAnalyzer({ myColor }) {
-  const match = colorMatcher(hexToRgb(myColor));
+// myColor = genaue Trikotfarbe oder leer → dunkles Team (oben im Bild sitzen oft dunkle Zuschauer: oberes Fünftel weglassen)
+export function createAnalyzer({ myColor = null } = {}) {
+  const match = colorMatcher(myColor ? hexToRgb(myColor) : null);
+  const yMin = myColor ? 0 : Math.round(FH * 0.2);
   let prev = null, cam = 0, lastDx = 0;
   const frames = [];
   return {
     // ein Analysebild hinzufügen (Zeit t in Sekunden)
     push(t, rgba) {
-      const cur = prep(rgba, match);
+      const cur = prep(rgba, match, yMin);
       let dx = 0, dy = 0, motion = 0, mx = FW / 2, myStatic = 0, myStaticX = 0, myCount = 0;
       for (let i = 0; i < cur.mine.length; i++) myCount += cur.mine[i];
       if (prev) {
@@ -128,11 +138,13 @@ export function createAnalyzer({ myColor }) {
       prev = cur;
     },
     frames: () => frames,
-    finish: () => evaluate(frames)
+    finish: (opts) => evaluate(frames, opts)
   };
 }
 
 // Kennzahlen → Ereignisse
+// opts.opponent = true: die verfolgte Farbe ist der Gegner (eigenes Team hell) → Richtung umdrehen
+// opts.board = Ergebnis von evaluateBoard (Anzeigetafel): Tore und Bullys kommen dann von dort; opts.home = wir sind Heim
 export function evaluate(frames, opts = {}) {
   const out = { offense: [], defense: [], faceoffs: [], goals: [], segments: [] };
   if (frames.length < 10) return out;
@@ -204,7 +216,8 @@ export function evaluate(frames, opts = {}) {
       if (rr < 0.25) left = Math.max(left, ratio); else if (rr > 0.75) right = Math.max(right, ratio);
     }
     const sure = Math.abs(left - right) / Math.max(1, left + right);
-    const attackRight = opts.attackRight != null ? opts.attackRight : left >= right;   // eigenes Tor links -> greift rechts an
+    // Tor der verfolgten Farbe links → sie greift nach rechts an (beim Gegner umgekehrt)
+    const attackRight = opts.attackRight != null ? opts.attackRight : (left >= right) !== !!opts.opponent;
     out.segments.push({ start: frames[a].t, end: frames[b].t, attackRight, sure });
 
     // ---- offensiv / defensiv: Spiel im Angriffs- bzw. Verteidigungsdrittel (geglättet, mindestens 4 s)
@@ -232,17 +245,30 @@ export function evaluate(frames, opts = {}) {
       for (let k = list.length - 1; k > 0; k--) if (list[k].start - list[k - 1].end < 3) { list[k - 1].end = list[k].end; list.splice(k, 1); }
     }
 
-    // ---- Bullys: Ruhe ≥ 5 s, danach schlagartig Bewegung
-    let first = true, qStart = -1;
+    const zoneAt = (rr) => (Math.abs(rr - 0.5) < 0.09 ? 'Mitte' : zoneOf(rr) === 'off' ? 'Angriffsdrittel' : zoneOf(rr) === 'def' ? 'Verteidigungsdrittel' : 'neutrale Zone');
+    // ---- Mit Anzeigetafel: Bully = Spieluhr läuft wieder an (Ort aus dem Bild)
+    if (opts.board) {
+      for (const t of opts.board.faceoffs || []) {
+        if (t < frames[a].t - 1 || t > frames[b].t + 1) continue;
+        let i = a; while (i < b && frames[i + 1].t <= t + 0.6) i++;   // etwas nach dem Anpfiff: dort steht die Kamera
+        const rr = r[i - a];
+        out.faceoffs.push({ t, zone: zoneAt(rr), side: rr > 0.5 ? 'rechts' : 'links', board: true });
+      }
+      continue;
+    }
+
+    // ---- Bullys ohne Anzeigetafel: Ruhe ≥ 3 s, danach schlagartig Bewegung (mindestens 15 s nach dem letzten Bully)
+    let first = true, qStart = -1, lastFo = -Infinity;
     for (let i = a; i <= b; i++) {
       if (still(i)) { if (qStart < 0) qStart = i; continue; }
       if (qStart >= 0) {
         const pause = frames[i].t - frames[qStart].t;
         const burst = mot[Math.min(b, i + 2)] > active * 0.7;
-        if (pause >= 5 && burst) {
+        if (pause >= 3 && burst && frames[i].t - lastFo >= 15) {
+          lastFo = frames[i].t;
           const rr = r[i - a];
           const side = rr > 0.5 ? 'rechts' : 'links';
-          const zone = Math.abs(rr - 0.5) < 0.09 ? 'Mitte' : zoneOf(rr) === 'off' ? 'Angriffsdrittel' : zoneOf(rr) === 'def' ? 'Verteidigungsdrittel' : 'neutrale Zone';
+          const zone = zoneAt(rr);
           const fo = { t: frames[i].t, zone, side, pause };
           out.faceoffs.push(fo);
           // ---- Tor-Vorschlag: Mittelbully, das nicht das erste im Abschnitt (Drittelbeginn) ist.
@@ -264,13 +290,21 @@ export function evaluate(frames, opts = {}) {
       qStart = -1;
     }
   }
+  // ---- Mit Anzeigetafel: Tore kommen von dort – und man weiß sicher, wer getroffen hat
+  if (opts.board) {
+    for (const g of opts.board.goals || []) out.goals.push({ t: g.t, mine: g.home === !!opts.home, sure: 1, board: true });
+    // Bullys außerhalb der erkannten Abschnitte (z. B. Drittelbeginn) ohne Ort dazunehmen
+    for (const t of opts.board.faceoffs || []) if (!out.faceoffs.some((f) => Math.abs(f.t - t) < 0.5)) out.faceoffs.push({ t, zone: '', side: '', board: true });
+    out.faceoffs.sort((x, y) => x.t - y.t);
+  }
   return out;
 }
 
 // ------------------------------------------------------------------ Bilder aus dem Video holen (Browser)
 // Holt nacheinander kleine Bilder per Springen im Video. Funktioniert am PC und auf dem iPad.
 // ranges = Teile, die angesehen werden sollen (ohne weggeschnittene Bereiche); ohne Angabe das ganze Video
-export async function* grabFrames(url, { ranges = null, step = STEP, signal } = {}) {
+// boxes = markierte Felder der Anzeigetafel { home, away, clock } (Anteile 0…1 des Bildes) → zusätzlich board-Graubilder
+export async function* grabFrames(url, { ranges = null, step = STEP, signal, boxes = null } = {}) {
   const v = document.createElement('video');
   v.muted = true; v.preload = 'auto'; v.playsInline = true; v.crossOrigin = 'anonymous';   // sonst darf TAGGO die Bilder am PC nicht auslesen
   v.src = url;
@@ -280,6 +314,9 @@ export async function* grabFrames(url, { ranges = null, step = STEP, signal } = 
   });
   const c = document.createElement('canvas'); c.width = FW; c.height = FH;
   const g = c.getContext('2d', { willReadFrequently: true });
+  const keys = boxes ? ['home', 'away', 'clock'].filter((k) => boxes[k]) : [];
+  const bc = document.createElement('canvas'); bc.width = BOX * Math.max(1, keys.length); bc.height = BOX;
+  const bg = bc.getContext('2d', { willReadFrequently: true });
   const stop = v.duration || 0;
   const list = (ranges && ranges.length ? ranges : [{ s: 0, e: stop }]).map((r) => ({ s: Math.max(0, r.s), e: Math.min(stop, r.e) }));
   try {
@@ -293,7 +330,19 @@ export async function* grabFrames(url, { ranges = null, step = STEP, signal } = 
         v.currentTime = t;
       });
       g.drawImage(v, 0, 0, FW, FH);
-      yield { t, data: g.getImageData(0, 0, FW, FH).data, duration: stop };
+      let board = null;
+      if (keys.length) {
+        const vw = v.videoWidth, vh = v.videoHeight;
+        keys.forEach((k, j) => { const b = boxes[k]; bg.drawImage(v, b.x * vw, b.y * vh, b.w * vw, b.h * vh, j * BOX, 0, BOX, BOX); });
+        const d = bg.getImageData(0, 0, bc.width, BOX).data;
+        board = { t };
+        keys.forEach((k, j) => {
+          const o = new Uint8Array(BOX * BOX);
+          for (let y = 0; y < BOX; y++) for (let x = 0; x < BOX; x++) { const q = (y * bc.width + j * BOX + x) * 4; o[y * BOX + x] = (d[q] * 77 + d[q + 1] * 151 + d[q + 2] * 28) >> 8; }
+          board[k] = o;
+        });
+      }
+      yield { t, data: g.getImageData(0, 0, FW, FH).data, board, duration: stop };
     }
   } finally {
     v.removeAttribute('src'); v.load();
