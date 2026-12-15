@@ -102,6 +102,10 @@ Auch sie startet nur mit einem Key – derselbe Keygen, dieselben Keys, ebenfall
   Optional wird der **Clip-Titel** (Tag + Zusätze) oben links eingeblendet.
 - **Textfelder:** Werkzeug **T** wählen und ins Video klicken. Text eingeben (Umschalt + Enter = neue Zeile), Größe und Stil wählen (dunkler, heller oder farbiger Kasten, nur Schrift).
   Auf ein vorhandenes Textfeld klicken (oder mit ⬚ doppelklicken) = bearbeiten oder löschen.
+- **Elemente bearbeiten:** Jedes Element (Pfeil, Linie, Kreis, Rechteck, Kegel, Textfeld) mit der Maus anfassen und ziehen = verschieben.
+  Angetippt zeigt es weiße **Ecken zum Ziehen** (Pfeil/Linie: die Enden) und eine Leiste mit **🗑 Entfernen** und **↔ Mittig**.
+  Bei Textfeldern bestimmen die Ecken die Breite – der Text bricht an Wortgrenzen um, zu lange Wörter werden nach Silben getrennt;
+  dazu **A− / A+** (Schriftgröße), **≡ Text zentriert** und **✎ Text ändern**.
 - **Follow (⌖, Laufweg):** Video anhalten, Werkzeug ⌖ wählen und einen Spieler antippen (oder einen Rahmen um ihn ziehen).
   Im Fenster **Nummer** (erscheint als Schild am Kreuz), Name, **Farbe** und Spur (ganzer Weg oder kurzer Schweif) wählen.
   **Mehrere Spieler:** „+ Weiterer Spieler“ und den nächsten antippen – dann **Verfolgen starten** (oder Leertaste/Enter):

@@ -23,6 +23,59 @@ function textOnColor(hex) {
   return (r * 299 + g * 587 + b * 114) / 1000 > 150 ? '#111418' : '#ffffff';
 }
 
+// Mögliche Trennstellen eines Wortes (einfache deutsche Silbenregel): vor einem Mitlaut, auf den ein Selbstlaut folgt
+// („Tor-wart-be-we-gungs-ab-lauf“); ch, ck, sch, ph, qu bleiben zusammen; je Seite mindestens 2 Buchstaben
+const VOW = /[aeiouäöüyAEIOUÄÖÜY]/;
+export function hyphenPoints(w) {
+  const out = [];
+  const v = (i) => VOW.test(w[i] || '');
+  for (let k = 2; k <= w.length - 2; k++) {
+    let c = k;
+    if (v(c) || !v(c + 1)) continue;                       // Trennung vor Mitlaut + Selbstlaut
+    const lc = w.slice(c - 2, c + 1).toLowerCase();
+    if (lc === 'sch') c -= 2;
+    else if (/^(ch|ck|ph|qu|sh|th)$/.test(w.slice(c - 1, c + 1).toLowerCase())) c -= 1;
+    // Silbenanfang mit zwei/drei Mitlauten nach einem Selbstlaut: „be-spre-chung“, „Ka-bri-o“
+    else if (/^(spr|str|sch)$/i.test(w.slice(c - 2, c + 1)) && v(c - 3)) c -= 2;
+    else if (/^(pr|br|tr|dr|kr|gr|fr)$/i.test(w.slice(c - 1, c + 1)) && c - 1 >= 2) c -= 1;
+    else if (/^(sp|st)$/i.test(w.slice(c - 1, c + 1)) && c - 1 >= 2 && !/[sS]/.test(w[c - 2])) c -= 1;
+    // Fugen-s („gungs-ab“): nach dem s trennen, wenn davor „ung“, „ngs“, „ts“, „ks“ steht
+    if (w[c] === 's' && /(ung|ion|heit|keit|ts|ks)$/i.test(w.slice(0, c)) && v(c + 1)) c += 1;
+    if (c < 2 || c > w.length - 2) continue;
+    if (!w.slice(0, c).split('').some((_, i) => v(i))) continue;   // vorne muss ein Selbstlaut sein
+    if (out[out.length - 1] !== c) out.push(c);
+  }
+  return out;
+}
+
+// Text in Zeilen der Breite maxW umbrechen: an Leerzeichen; ein Wort, das allein zu lang ist, wird mit Bindestrich getrennt
+export function wrapText(ctx, text, maxW) {
+  const out = [];
+  const W = (t) => ctx.measureText(t).width;
+  for (const para of text.split('\n')) {
+    const words = para.split(/ +/);
+    let line = '';
+    for (let w of words) {
+      const cand = line ? line + ' ' + w : w;
+      if (W(cand) <= maxW) { line = cand; continue; }
+      if (line) { out.push(line); line = ''; }
+      // Wort zu lang für eine Zeile: nach Silben trennen (sonst notfalls an der letzten Stelle, die passt)
+      while (W(w) > maxW && w.length > 1) {
+        let k = w.length - 1;
+        while (k > 1 && W(w.slice(0, k) + '-') > maxW) k--;
+        const cuts = hyphenPoints(w).filter((c) => c <= k);
+        if (cuts.length) k = cuts[cuts.length - 1];
+        else if (k > 2 && w.length - k === 1) k--;
+        out.push(w.slice(0, k) + '-');
+        w = w.slice(k);
+      }
+      line = w;
+    }
+    out.push(line);
+  }
+  return out;
+}
+
 // Zeichnet eine Liste von Formen in einen Kontext. rect = Videobild-Bereich in Pixeln.
 export function drawShapes(ctx, shapes, rect, selectedIndex = -1) {
   const X = (p) => rect.x + p.x * rect.w;
@@ -82,11 +135,21 @@ export function drawShapes(ctx, shapes, rect, selectedIndex = -1) {
         const style = s.style || 'dark';
         ctx.font = `700 ${size}px "Segoe UI", system-ui, sans-serif`;
         ctx.textBaseline = 'top';
-        const lines = String(s.text || '').split('\n');
-        const lineH = size * 1.22;
-        const tw = Math.max(...lines.map((l) => ctx.measureText(l).width), size * 0.5);
-        const th = lineH * (lines.length - 1) + size;
         const pad = size * 0.32;
+        const custom0 = style === 'custom';
+        const bar0 = style === 'none' || custom0 ? 0 : Math.max(3, size * 0.14);
+        // feste Breite (an den Ecken gezogen): Text bricht an Wortgrenzen um, zu lange Wörter werden getrennt
+        let fixW = s.boxW > 0 ? Math.max(size * 1.5, s.boxW * rect.w - pad * 2 - bar0) : 0;
+        // ohne feste Breite: höchstens bis zum rechten Bildrand, dann umbrechen
+        if (!fixW) {
+          const avail = rect.x + rect.w - X(a) - pad - 6;
+          const natural = Math.max(...String(s.text || '').split('\n').map((l) => ctx.measureText(l).width));
+          if (natural > avail && avail > size * 3) fixW = avail;
+        }
+        const lines = fixW ? wrapText(ctx, String(s.text || ''), fixW) : String(s.text || '').split('\n');
+        const lineH = size * 1.22;
+        const tw = fixW || Math.max(...lines.map((l) => ctx.measureText(l).width), size * 0.5);
+        const th = lineH * (lines.length - 1) + size;
         // Zeilen linksbündig oder zentriert im Kasten
         const lx = (l) => X(a) + (s.align === 'center' ? (tw - ctx.measureText(l).width) / 2 : 0);
         const custom = style === 'custom';
@@ -165,9 +228,28 @@ export function drawShapes(ctx, shapes, rect, selectedIndex = -1) {
       ctx.setLineDash([5, 4]);
       ctx.lineWidth = 1;
       ctx.strokeRect(rect.x + bb.x1 * rect.w - 6, rect.y + bb.y1 * rect.h - 6, (bb.x2 - bb.x1) * rect.w + 12, (bb.y2 - bb.y1) * rect.h + 12);
+      // Anfasser zum Größer-/Kleinerziehen
+      ctx.setLineDash([]);
+      for (const h of shapeHandles(s)) {
+        const hx = rect.x + h.x * rect.w, hy = rect.y + h.y * rect.h;
+        ctx.fillStyle = '#ffffff'; ctx.strokeStyle = '#111418'; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.rect(hx - 6, hy - 6, 12, 12); ctx.fill(); ctx.stroke();
+      }
       ctx.restore();
     }
   });
+}
+
+// Anfasser des ausgewählten Elements (Anteile des Videobildes): Ecken bzw. Enden
+// kind: 'p0'/'p1' = Endpunkt einer Linie/eines Pfeils; 'nw','ne','sw','se' = Ecke
+function shapeHandles(s) {
+  const [a, b] = s.pts;
+  if (s.type === 'line' || s.type === 'arrow') return [{ x: a.x, y: a.y, kind: 'p0' }, { x: b.x, y: b.y, kind: 'p1' }];
+  let x1, y1, x2, y2;
+  if (s.type === 'text') { const bb = shapeBox(s); ({ x1, y1, x2, y2 } = bb); }
+  else if (s.type === 'rect' || s.type === 'ellipse' || s.type === 'spot') { x1 = Math.min(a.x, b.x); x2 = Math.max(a.x, b.x); y1 = Math.min(a.y, b.y); y2 = Math.max(a.y, b.y); }
+  else return [];
+  return [{ x: x1, y: y1, kind: 'nw' }, { x: x2, y: y1, kind: 'ne' }, { x: x1, y: y2, kind: 'sw' }, { x: x2, y: y2, kind: 'se' }];
 }
 
 function shapeBox(s) {
@@ -302,6 +384,36 @@ export class Drawer {
     return -1;
   }
 
+  _hitHandle(p) {
+    const s = this.selected >= 0 && this.visible ? this.shapes[this.selected] : null;
+    if (!s) return null;
+    const r = this.rect();
+    for (const h of shapeHandles(s)) if (Math.hypot((p.x - h.x) * r.w, (p.y - h.y) * r.h) <= 11) return h.kind;
+    return null;
+  }
+  // Größe ändern: Ecke bzw. Ende an Punkt p ziehen
+  _resize(s, kind, p) {
+    const [a, b] = s.pts;
+    if (kind === 'p0') { a.x = p.x; a.y = p.y; return; }
+    if (kind === 'p1') { b.x = p.x; b.y = p.y; return; }
+    const west = kind[1] === 'w', north = kind[0] === 'n';
+    if (s.type === 'text') {
+      // nur die Breite: der Text bricht um, die Höhe ergibt sich aus den Zeilen
+      const bb = shapeBox(s), r = this.rect();
+      const minW = ((s.size || 34) * (r.h / REF_H) * 3) / r.w;
+      if (west) {
+        const right = bb.x2, nx1 = Math.min(p.x, right - minW);
+        a.x += nx1 - bb.x1; s.boxW = right - nx1;
+      } else s.boxW = Math.max(minW, p.x - bb.x1);
+      return;
+    }
+    // Rechteck, Kreis, Kegel: die Ecke, die gezogen wird, folgt dem Punkt
+    const minX = a.x <= b.x ? a : b, maxX = minX === a ? b : a;
+    const minY = a.y <= b.y ? a : b, maxY = minY === a ? b : a;
+    if (west) minX.x = Math.min(p.x, maxX.x - 0.005); else maxX.x = Math.max(p.x, minX.x + 0.005);
+    if (north) minY.y = Math.min(p.y, maxY.y - 0.005); else maxY.y = Math.max(p.y, minY.y + 0.005);
+  }
+
   // Kleine Leiste am ausgewählten Element: Entfernen, Mittig, (Text) zentriert / bearbeiten
   _bar() {
     if (this.barEl) return this.barEl;
@@ -317,6 +429,8 @@ export class Drawer {
     this.barBtns = {
       del: btn('🗑 Entfernen', 'Dieses Element entfernen (Entf)', () => this.deleteSelected()),
       mid: btn('↔ Mittig', 'Waagerecht in die Bildmitte schieben', () => this._center()),
+      smaller: btn('A−', 'Schrift kleiner', () => this._resizeText(1 / 1.15)),
+      bigger: btn('A+', 'Schrift größer', () => this._resizeText(1.15)),
       align: btn('≡ Text zentriert', 'Zeilen im Textfeld zentrieren / linksbündig', () => this._toggleAlign()),
       edit: btn('✎ Text ändern', 'Text, Größe und Farben ändern', () => { const i = this.selected; if (i >= 0) { this.onBegin(); this.editText(i); } })
     };
@@ -327,9 +441,11 @@ export class Drawer {
   _placeBar() {
     const b = this._bar();
     const s = this.selected >= 0 && this.visible ? this.shapes[this.selected] : null;
-    if (!s || (this.drag && this.drag.mode === 'move' && this.drag.moved)) { b.classList.add('hidden'); return; }
+    if (!s || (this.drag && (this.drag.mode === 'move' || this.drag.mode === 'resize') && this.drag.moved)) { b.classList.add('hidden'); return; }
     const isText = s.type === 'text';
     this.barBtns.align.style.display = isText ? '' : 'none';
+    this.barBtns.smaller.style.display = isText ? '' : 'none';
+    this.barBtns.bigger.style.display = isText ? '' : 'none';
     this.barBtns.edit.style.display = isText ? '' : 'none';
     this.barBtns.align.textContent = s.align === 'center' ? '≡ Linksbündig' : '≡ Text zentriert';
     b.classList.remove('hidden');
@@ -356,6 +472,12 @@ export class Drawer {
     s.pts.forEach((q) => { q.x += dx; });
     this.render(); this.onChange();
   }
+  _resizeText(f) {
+    if (this.shapes[this.selected]?.type !== 'text') return;
+    const s = this._beginSel(); if (!s) return;
+    s.size = Math.round(Math.max(14, Math.min(140, (s.size || 34) * f)));
+    this.render(); this.onChange();
+  }
   _toggleAlign() {
     if (this.shapes[this.selected]?.type !== 'text') return;
     const s = this._beginSel(); if (!s) return;
@@ -378,6 +500,13 @@ export class Drawer {
       const p = this._pt(e);
       if (this.tool === 'follow') {
         this.drag = { mode: 'follow', a: p, b: { ...p } };
+        cv.setPointerCapture(e.pointerId);
+        return;
+      }
+      // Anfasser des ausgewählten Elements: Größe ändern
+      const hd = this._hitHandle(p);
+      if (hd) {
+        this.drag = { mode: 'resize', h: hd, shape: this.shapes[this.selected], moved: false, start: p };
         cv.setPointerCapture(e.pointerId);
         return;
       }
@@ -430,6 +559,16 @@ export class Drawer {
           }
           s.pts[1] = p;
         }
+      } else if (this.drag.mode === 'resize') {
+        const d = this.drag;
+        if (!d.moved) {
+          d.moved = true;
+          this.onBegin();
+          const i = this.shapes.indexOf(d.shape);
+          if (i < 0) { this.drag = null; this.selected = -1; this.render(); return; }
+          this.selected = i;
+        }
+        this._resize(d.shape, d.h, p);
       } else if (this.drag.mode === 'move' && this.selected >= 0) {
         const d = this.drag;
         if (!d.moved) {
@@ -461,6 +600,7 @@ export class Drawer {
         if (this.onFollow) this.onFollow(p, box);
         return;
       }
+      if (d.mode === 'resize') { this.render(); if (d.moved) this.onChange(); return; }
       if (d.mode === 'move') {
         this.render();
         if (d.moved) this.onChange();
