@@ -1893,6 +1893,13 @@ const BOARD_STEPS = [
   { k: 'away', name: 'Tore Gastteam', color: '#e74c3c', help: 'Tippe auf die <b>Tor-Zahl des Gastteams</b>.' },
   { k: 'clock', name: 'Spieluhr (optional)', color: '#f1c40f', help: 'Tippe auf die <b>Spieluhr</b> – am besten auf die Sekunden. Keine Uhr eingeblendet? Dann „Fertig“.' }
 ];
+// Die Uhr wird in einem breiten Streifen gesucht (sie kann verrutschen): ein enger Rahmen um die Uhr wird nach links und
+// rechts verbreitert, so dass die Uhr selbst etwa das mittlere Drittel ist. Gilt auch für früher gespeicherte, enge Rahmen.
+function clockStrip(b) {
+  if (!b || b.w >= TAP_W.clock * 0.9) return b;
+  const w = Math.min(0.5, Math.max(TAP_W.clock, b.w * 2.8)), cx = b.x + b.w / 2;
+  return { ...b, x: Math.max(0, cx - w / 2), w };
+}
 const BOARD_VIEWS = [['tl', 'Oben links'], ['tr', 'Oben rechts'], ['all', 'Ganzes Bild'], ['bl', 'Unten links'], ['br', 'Unten rechts']];
 function markBoard(start = null) {
   return new Promise((resolve) => {
@@ -1941,6 +1948,7 @@ function markBoard(start = null) {
       const up = toNorm(e), k = BOARD_STEPS[step].k;
       if (Math.hypot(up.px - down.px, up.py - down.py) > 10) {
         boxes[k] = { x: Math.min(down.x, up.x), y: Math.min(down.y, up.y), w: Math.abs(up.x - down.x), h: Math.abs(up.y - down.y) };
+        if (k === 'clock') boxes[k] = clockStrip(boxes[k]);
       } else {
         const w = k === 'clock' ? TAP_W.clock : TAP_W.score;
         boxes[k] = { x: Math.max(0, up.x - w / 2), y: Math.max(0, up.y - TAP_H / 2), w, h: TAP_H };
@@ -1987,8 +1995,11 @@ function openAutoTag(preset = {}) {
     exact: preset.exact ?? !!S.settings.autoExact,
     home: preset.home ?? (S.settings.autoHome !== false),
     board: preset.board !== undefined ? preset.board : (v.board || S.settings.autoBoard || null),
-    phases: preset.phases ?? true, faceoffs: preset.faceoffs ?? true, goals: preset.goals ?? true
   };
+  if (st.board && st.board.clock) st.board = { ...st.board, clock: clockStrip(st.board.clock) };
+  Object.assign(st, {
+    phases: preset.phases ?? true, faceoffs: preset.faceoffs ?? true, goals: preset.goals ?? true
+  });
   const reopen = (extra) => openAutoTag({ ...st, ...extra });
   // Heim / Auswärts
   const sideBtn = (home, text) => el('button', { class: 'btn' + (st.home === home ? ' primary' : ''), text, onclick: () => reopen({ home }) });

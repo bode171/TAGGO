@@ -7,7 +7,7 @@ const path = require('path');
 const { pathToFileURL } = require('url');
 
 (async () => {
-  const { evaluateBoard, BOX } = await import(pathToFileURL(path.join(__dirname, '..', 'src', 'js', 'scoreboard.js')).href);
+  const { evaluateBoard, BOX, CLOCK_W, CLOCK_H } = await import(pathToFileURL(path.join(__dirname, '..', 'src', 'js', 'scoreboard.js')).href);
   let seed = 7;
   const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
   // „Ziffer“ = festes Muster auf grauem Grund; shift verschiebt sie (andere Einblendung, gleiche Zahl)
@@ -17,21 +17,26 @@ const { pathToFileURL } = require('url');
     for (let y = 0; y < 16; y++) for (let x = 0; x < 12; x++) if (glyphs[d][y * 12 + x]) o[(y + 4) * BOX + x + 6 + shift] = 230;
     return o;
   };
-  const noise = () => Uint8Array.from({ length: BOX * BOX }, () => Math.floor(rnd() * 255));
+  const noise = (len = BOX * BOX) => Uint8Array.from({ length: len }, () => Math.floor(rnd() * 255));
+  // Spieluhr-Streifen: ein Tick ändert nur die Sekunden-Ziffer (ein paar Dutzend Bildpunkte)
+  const CL = CLOCK_W * CLOCK_H;
+  const tickOf = (prev) => { const o = Uint8Array.from(prev); const x0 = 28 + Math.floor(rnd() * 6); for (let y = 3; y < 13; y++) for (let x = x0; x < x0 + 6; x++) o[y * CLOCK_W + x] = o[y * CLOCK_W + x] > 128 ? 30 : 230; return o; };
+  const shiftClock = (c, dx) => { const o = new Uint8Array(CL).fill(60); for (let y = 0; y < CLOCK_H; y++) for (let x = 0; x < CLOCK_W; x++) if (x - dx >= 0 && x - dx < CLOCK_W) o[y * CLOCK_W + x] = c[y * CLOCK_W + x - dx]; return o; };
   const other = digit(11);   // andere Einblendung, die immer wieder erscheint
   const step = 0.4, n = Math.round(1800 / step);
-  // Spielverlauf: Heim trifft bei 600 s, Gast bei 1200 s (Powerplay: Gast-Zahl ist 900–1000 s verschoben)
-  const goalsAt = [{ t: 600, home: true }, { t: 1200, home: false }];
-  const stopsAt = [[300, 330], [600, 660], [1000, 1040], [1200, 1250]];   // Uhr steht (Tore, Strafe, Abseits)
+  // Spielverlauf: Heim trifft bei 600 s, Gast bei 1210 s (Powerplay: Gast-Zahl ist 900–1000 s verschoben)
+  const goalsAt = [{ t: 600, home: true }, { t: 1210, home: false }];
+  const stopsAt = [[300, 330], [600, 660], [1000, 1040], [1210, 1250]];   // Uhr steht (Tore, Strafe, Abseits)
   const samples = [];
-  let clockPat = noise();
+  let clockPat = Uint8Array.from({ length: CL }, () => (rnd() > 0.5 ? 220 : 50));   // Uhr-Kästchen (unregelmäßig, damit es eindeutig zu finden ist)
   for (let i = 0; i < n; i++) {
     const t = i * step;
-    const hs = t >= 620 ? 1 : 0, as = t >= 1225 ? 1 : 0;          // Anzeige ändert sich ~20 s nach dem Tor
+    const hs = t >= 620 ? 1 : 0, as = t >= 1235 ? 1 : 0;          // Anzeige ändert sich ~20 s nach dem Tor
     const stopped = stopsAt.some(([a, b]) => t >= a && t < b);
-    if (!stopped && Math.floor(t + 1e-6) !== Math.floor(t - step + 1e-6)) clockPat = noise();   // Uhr springt jede Sekunde weiter
-    let home = digit(hs), away = digit(as, t >= 900 && t < 1000 ? 3 : 0), clock = clockPat;
-    if (t % 240 > 220) { home = noise(); away = noise(); clock = noise(); }      // Wiederholung: Anzeige verdeckt
+    if (!stopped && Math.floor(t + 1e-6) !== Math.floor(t - step + 1e-6)) clockPat = tickOf(clockPat);   // Uhr springt jede Sekunde weiter
+    let home = digit(hs), away = digit(as, t >= 900 && t < 1000 ? 3 : 0);
+    let clock = t >= 900 && t < 1000 ? shiftClock(clockPat, 10) : clockPat;      // Powerplay-Logo schiebt die Uhr zur Seite
+    if (t % 240 > 220) { home = noise(); away = noise(); clock = noise(CL); }    // Wiederholung: Anzeige verdeckt
     if (t % 400 > 380) { home = other; away = other; }                            // andere Einblendung
     samples.push({ t, home, away, clock });
   }

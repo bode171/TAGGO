@@ -16,7 +16,7 @@
 //
 // Die Rechnungen (analyze…) sind reine Funktionen ohne Browser – sie lassen sich in Node testen.
 
-import { BOX } from './scoreboard.js';
+import { sizeOf } from './scoreboard.js';
 
 export const FW = 160, FH = 90;      // Größe der Analysebilder
 export const STEP = 0.4;             // Abstand der Analysebilder in Sekunden
@@ -315,7 +315,8 @@ export async function* grabFrames(url, { ranges = null, step = STEP, signal, box
   const c = document.createElement('canvas'); c.width = FW; c.height = FH;
   const g = c.getContext('2d', { willReadFrequently: true });
   const keys = boxes ? ['home', 'away', 'clock'].filter((k) => boxes[k]) : [];
-  const bc = document.createElement('canvas'); bc.width = BOX * Math.max(1, keys.length); bc.height = BOX;
+  const sz = keys.map(sizeOf), offs = []; let bw = 0; for (const [w] of sz) { offs.push(bw); bw += w; }
+  const bc = document.createElement('canvas'); bc.width = Math.max(1, bw); bc.height = Math.max(1, ...sz.map((x) => x[1]));
   const bg = bc.getContext('2d', { willReadFrequently: true });
   const stop = v.duration || 0;
   const list = (ranges && ranges.length ? ranges : [{ s: 0, e: stop }]).map((r) => ({ s: Math.max(0, r.s), e: Math.min(stop, r.e) }));
@@ -333,12 +334,12 @@ export async function* grabFrames(url, { ranges = null, step = STEP, signal, box
       let board = null;
       if (keys.length) {
         const vw = v.videoWidth, vh = v.videoHeight;
-        keys.forEach((k, j) => { const b = boxes[k]; bg.drawImage(v, b.x * vw, b.y * vh, b.w * vw, b.h * vh, j * BOX, 0, BOX, BOX); });
-        const d = bg.getImageData(0, 0, bc.width, BOX).data;
+        keys.forEach((k, j) => { const b = boxes[k]; bg.drawImage(v, b.x * vw, b.y * vh, b.w * vw, b.h * vh, offs[j], 0, sz[j][0], sz[j][1]); });
+        const d = bg.getImageData(0, 0, bc.width, bc.height).data;
         board = { t };
         keys.forEach((k, j) => {
-          const o = new Uint8Array(BOX * BOX);
-          for (let y = 0; y < BOX; y++) for (let x = 0; x < BOX; x++) { const q = (y * bc.width + j * BOX + x) * 4; o[y * BOX + x] = (d[q] * 77 + d[q + 1] * 151 + d[q + 2] * 28) >> 8; }
+          const [w, h] = sz[j], o = new Uint8Array(w * h);
+          for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const q = (y * bc.width + offs[j] + x) * 4; o[y * w + x] = (d[q] * 77 + d[q + 1] * 151 + d[q + 2] * 28) >> 8; }
           board[k] = o;
         });
       }

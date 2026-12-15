@@ -11,10 +11,12 @@
 //
 // Reine Rechnungen ohne Browser – lassen sich in Node testen.
 
-export const BOX = 24;   // jedes markierte Feld wird als 24×24 Graubild angesehen
+export const BOX = 24;   // jede markierte Tor-Zahl wird als 24×24 Graubild angesehen
+export const CLOCK_W = 64, CLOCK_H = 16;   // die Spieluhr als flacher, breiter Streifen
+export const sizeOf = (key) => (key === 'clock' ? [CLOCK_W, CLOCK_H] : [BOX, BOX]);
 
 // Standardgröße eines Feldes, wenn nur getippt (nicht gezogen) wird – Anteil an Bildbreite/-höhe
-export const TAP_W = { score: 0.03, clock: 0.055 }, TAP_H = 0.05;
+export const TAP_W = { score: 0.03, clock: 0.16 }, TAP_H = 0.05;   // Uhr breit: sie kann in der Anzeige verrutschen
 
 // Unterschied zweier Feld-Bilder = Zahl der Bildpunkte, die sich deutlich geändert haben (Ziffern sind kontrastreich)
 const diff = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) if (Math.abs(a[i] - b[i]) > 35) s++; return s; };
@@ -120,44 +122,80 @@ export function evaluateBoard(samples, { step = 0.4 } = {}) {
   changes.sort((a, b) => a.i - b.i);
   const goals = changes.filter((c) => !changes.some((d) => d !== c && d.home !== c.home && Math.abs(d.t - c.t) < 3));
 
-  // ---- Spieluhr: läuft sie oder steht sie?
+  // ---- Spieluhr: Bully = die Uhr stand still und tickt wieder los.
+  // Die Uhr wird als breiter Streifen angesehen: Fernsehanzeigen verschieben sie z. B. bei Strafen (Team-Logo kommt dazu).
+  // Gezählt werden nur „Ticks“ (kleine Änderung irgendwo im Streifen); große Änderungen sind andere Einblendungen.
   const hasClock = samples.every((s) => s.clock);
   if (hasClock) {
-    const ch = new Uint8Array(n);
-    const Tc = Math.max(8, noise('clock') * 3);
-    for (let i = 1; i < n; i++) ch[i] = out.visible[i] && out.visible[i - 1] && diff(samples[i].clock, samples[i - 1].clock) > Tc ? 1 : 0;
-    // läuft = in einem Fenster von ±2 s ändert sich die Uhr mindestens ein paar Mal
-    const W = Math.round(2 / step);
-    const run = new Array(n).fill(null);   // null = unbekannt (Anzeige nicht zu sehen)
+    // Die Uhr im Streifen suchen. Zuerst: wo im Streifen tickt es am meisten? (Die Sekunden ändern sich ständig, kleine
+    // Änderungen.) Dort ist die Uhr; ihr typisches Aussehen dort wird die Vorlage. In jedem Bild wird dann die Stelle gesucht,
+    // die der Vorlage am meisten gleicht – so folgt TAGGO der Uhr, wenn sie verrutscht, egal wo im Rahmen sie steht.
+    const SW = CLOCK_W, SH = samples[0].clock.length / SW;
+    const WW = Math.max(8, Math.round(SW * 0.36)), WL = WW * SH, XM = SW - WW;
+    const win = (c, x) => { const o = new Uint8Array(WL); for (let y = 0; y < SH; y++) for (let k = 0; k < WW; k++) o[y * WW + k] = c[y * SW + x + k]; return o; };
+    // Typisch Uhr: ein Tick (kleine Änderung), davor stand das Bild still – im Sekundentakt. Laufendes Videobild ändert
+    // sich dagegen fast immer ein bisschen. Gezählt wird für jede mögliche Stelle, wie oft dieses Muster vorkommt.
+    const dWin = (a, b, x) => { let c = 0; for (let y = 0; y < SH; y++) for (let k = 0; k < WW; k++) { const p = y * SW + x + k; if (Math.abs(a[p] - b[p]) > 35) c++; } return c; };
+    const score = new Float64Array(XM + 1), stepI = Math.max(1, Math.floor(n / 3000));
+    for (let i = 2; i < n; i += stepI) {
+      const a = samples[i].clock, b = samples[i - 1].clock, c = samples[i - 2].clock;
+      for (let x = 0; x <= XM; x++) { const d = dWin(a, b, x); if (d >= 5 && d <= WL * 0.25 && dWin(b, c, x) <= 1) score[x]++; }
+    }
+    let x0 = Math.floor(XM / 2);
+    for (let x = 0; x <= XM; x++) if (score[x] > score[x0] || (score[x] === score[x0] && Math.abs(x - XM / 2) < Math.abs(x0 - XM / 2))) x0 = x;
+    // Vorlage: das häufigste Aussehen an dieser Stelle (die Uhr kann zeitweise woanders stehen, z. B. bei Strafen) –
+    // das Bild mit den meisten ähnlichen Bildern, davon der Median.
+    const ref = new Uint8Array(WL);
+    {
+      const pick = []; for (let i = 0; i < n; i += Math.max(1, Math.floor(n / 300))) pick.push(win(samples[i].clock, x0));
+      const near = WL * 0.2;
+      let bestK = 0, bestC = -1;
+      for (let k = 0; k < pick.length; k++) { let c = 0; for (let j = 0; j < pick.length; j++) if (diff(pick[k], pick[j]) < near) c++; if (c > bestC) { bestC = c; bestK = k; } }
+      const grp = pick.filter((q) => diff(q, pick[bestK]) < near);
+      const col = new Array(grp.length);
+      for (let p = 0; p < WL; p++) { for (let k = 0; k < grp.length; k++) col[k] = grp[k][p]; ref[p] = median(col); }
+    }
+    const cw = new Array(n), cdx = new Int16Array(n), cvis = new Uint8Array(n);
     for (let i = 0; i < n; i++) {
-      if (!out.visible[i]) continue;
-      let c = 0, v = 0;
-      for (let q = Math.max(1, i - W); q <= Math.min(n - 1, i + W); q++) if (out.visible[q] && out.visible[q - 1]) { v++; c += ch[q]; }
-      run[i] = v >= 4 ? c >= Math.max(2, v * 0.2) : null;
+      let best = Infinity, bx = x0;
+      for (let x = 0; x <= XM; x++) { const d = diff(win(samples[i].clock, x), ref); if (d < best || (d === best && Math.abs(x - x0) < Math.abs(bx - x0))) { best = d; bx = x; } }
+      // nicht um einen Bildpunkt hin- und herspringen: die vorige Stelle behalten, wenn sie fast genauso gut passt
+      if (i && bx !== cdx[i - 1]) { const dp = diff(win(samples[i].clock, cdx[i - 1]), ref); if (dp <= best + Math.max(6, WL * 0.03)) { best = dp; bx = cdx[i - 1]; } }
+      cdx[i] = bx; cw[i] = win(samples[i].clock, bx); cvis[i] = best < WL * 0.3 ? 1 : 0;
     }
-    // Unbekanntes mit dem letzten bekannten Zustand füllen
-    let last = false;
-    for (let i = 0; i < n; i++) { if (run[i] === null) run[i] = last; else last = run[i]; out.running[i] = run[i]; }
-    // kurze Aussetzer (< 1,5 s) glätten
-    const G = Math.round(1.5 / step);
-    for (let i = 1; i < n; i++) if (run[i] !== run[i - 1]) {
-      let j = i; while (j < n && run[j] === run[i]) j++;
-      if (j - i < G && j < n) for (let q = i; q < j; q++) out.running[q] = run[i - 1];
-    }
-    // Uhr startet nach einer Unterbrechung von mindestens 5 s → Bully
-    let stopFrom = -1;
+    const Tc = 5, BIG = WL * 0.25;
+    const tick = new Uint8Array(n);
     for (let i = 1; i < n; i++) {
-      if (!out.running[i] && out.running[i - 1]) { stopFrom = i; out.stops.push(samples[i].t); }
-      if (out.running[i] && !out.running[i - 1] && stopFrom >= 0 && samples[i].t - samples[stopFrom].t >= 5) {
-        // erste echte Änderung der Uhr nach der Pause = gut 1 s nach dem Anpfiff
-        let q = stopFrom + 1; while (q < n && !ch[q]) q++;
-        // Die Uhr muss die ganze Zeit eingefroren gewesen sein: gleiches Bild am Anfang der Pause und kurz vor dem Anlaufen.
-        // Sonst hat nur eine andere Einblendung die Uhr kurz verdeckt (z. B. Statistik, Torschützen).
-        let a = stopFrom; while (a < q && !out.visible[a]) a++;
-        let b = q - 1; while (b > a && !out.visible[b]) b--;
-        const frozen = a < b && samples[b].t - samples[a].t >= 4 && diff(samples[a].clock, samples[b].clock) < Tc;
-        if (frozen && q < n) out.faceoffs.push(Math.max(0, samples[q].t - 1.2));
+      // verrutscht oder gerade nicht sicher zu sehen = keine Aussage (auch das Bild danach muss passen)
+      if (!cvis[i] || !cvis[i - 1] || cdx[i] !== cdx[i - 1] || (i + 1 < n && (!cvis[i + 1] || cdx[i + 1] !== cdx[i]))) continue;
+      const d = diff(cw[i], cw[i - 1]); tick[i] = d >= Tc && d <= BIG ? 1 : 0;
+    }
+    const ticks = []; for (let i = 1; i < n; i++) if (tick[i]) ticks.push(i);
+    // „läuft“ zwischen zwei Ticks mit weniger als 2 s Abstand
+    out.running = new Array(n).fill(false);
+    for (let k = 1; k < ticks.length; k++) if (samples[ticks[k]].t - samples[ticks[k - 1]].t < 2) for (let q = ticks[k - 1]; q <= ticks[k]; q++) out.running[q] = true;
+    for (let k = 1; k < ticks.length; k++) {
+      const q1 = ticks[k - 1], q2 = ticks[k];
+      const gap = samples[q2].t - samples[q1].t;
+      if (gap < 2) continue;
+      // Nachweis, dass die Uhr wirklich stand: Sie war mindestens 1,2 s am Stück gut zu sehen (gleiche Stelle) und hat nicht getickt.
+      // Eine laufende Uhr tickt jede Sekunde. (Nur „nicht zu sehen“, z. B. weil etwas eingeblendet war, reicht nicht.)
+      let longest = 0;
+      for (let q = q1 + 1; q < q2;) {
+        if (!cvis[q]) { q++; continue; }
+        let r = q; while (r + 1 < q2 && cvis[r + 1] && cdx[r + 1] === cdx[q]) r++;
+        longest = Math.max(longest, samples[r].t - samples[q].t); q = r + 1;
       }
+      // oder: gleiches Uhr-Bild nach dem letzten und vor dem nächsten Tick (an derselben Stelle)
+      let b = q2 - 1; while (b > q1 && !cvis[b]) b--;
+      const same = cdx[b] === cdx[q1] && diff(cw[q1], cw[b]) <= Math.max(8, WL * 0.03);
+      if (longest < 1.2 && !same) continue;
+      // und sie läuft danach wirklich weiter: mindestens 2 weitere Ticks in 3 s
+      let more = 0; for (let j = k + 1; j < ticks.length && samples[ticks[j]].t - samples[q2].t <= 3; j++) more++;
+      if (more < 2) continue;
+      out.stops.push(samples[q1].t + 0.5);
+      const t = Math.max(0, samples[q2].t - 1.0);   // erster Tick kommt etwa 1 s nach dem Anpfiff
+      if (!out.faceoffs.length || t - out.faceoffs[out.faceoffs.length - 1] > 4) out.faceoffs.push(t);
     }
   }
   // Zwei Änderungen für dasselbe Team kurz hintereinander, ohne dass die Uhr dazwischen stand
@@ -165,8 +203,8 @@ export function evaluateBoard(samples, { step = 0.4 } = {}) {
   const merged = [];
   for (const g of goals) {
     const p = [...merged].reverse().find((x) => x.home === g.home);
-    const stopBetween = p && out.stops.some((s) => s > p.t + 2 && s < g.t - 2 && !out.running[Math.min(n - 1, Math.round((s - samples[0].t) / step) + Math.round(5 / step))]);
-    if (p && g.t - p.t < (hasClock ? 150 : 60) && !stopBetween) continue;
+    const stopBetween = p && out.stops.some((s) => s > p.t + 2 && s < g.t - 2);
+    if (p && g.t - p.t < 60 && !stopBetween) continue;
     merged.push(g);
   }
   // Torzeitpunkt: Die Uhr bleibt beim Tor stehen; die Anzeige ändert sich oft erst später
@@ -180,16 +218,16 @@ export function evaluateBoard(samples, { step = 0.4 } = {}) {
 }
 
 // Ein Feld aus einem Graubild (beliebige Größe) auf BOX×BOX verkleinern (Mittelwert) – für Tests in Node
-export function cropBox(gray, W, H, box) {
-  const o = new Uint8Array(BOX * BOX);
-  const x0 = box.x * W, y0 = box.y * H, bw = box.w * W / BOX, bh = box.h * H / BOX;
-  for (let y = 0; y < BOX; y++) for (let x = 0; x < BOX; x++) {
+export function cropBox(gray, W, H, box, OW = BOX, OH = BOX) {
+  const o = new Uint8Array(OW * OH);
+  const x0 = box.x * W, y0 = box.y * H, bw = box.w * W / OW, bh = box.h * H / OH;
+  for (let y = 0; y < OH; y++) for (let x = 0; x < OW; x++) {
     let s = 0, c = 0;
     for (let yy = Math.floor(y0 + y * bh); yy < Math.max(Math.floor(y0 + y * bh) + 1, Math.floor(y0 + (y + 1) * bh)); yy++)
       for (let xx = Math.floor(x0 + x * bw); xx < Math.max(Math.floor(x0 + x * bw) + 1, Math.floor(x0 + (x + 1) * bw)); xx++) {
         if (xx >= 0 && yy >= 0 && xx < W && yy < H) { s += gray[yy * W + xx]; c++; }
       }
-    o[y * BOX + x] = c ? s / c : 0;
+    o[y * OW + x] = c ? s / c : 0;
   }
   return o;
 }
