@@ -20,7 +20,7 @@ const JOINTS = [0, 11, 12, 13, 14, 15, 16, 19, 20, 23, 24, 25, 26, 27, 28, 31, 3
 const BIG = new Set([15, 16, 19, 20, 27, 28, 31, 32]);   // Hände und Füße hervorheben
 export const POSE_COLORS = { l: '#2f8cff', r: '#ff7a1a', m: '#ffffff' };
 
-let landmarker = null, loading = null, lastTs = 0;
+let landmarker = null, zoomer = null, loading = null, lastTs = 0;
 
 // Programmordner (funktioniert im Windows-Programm und in der Web-App)
 const base = () => new URL('../', import.meta.url).href;
@@ -33,26 +33,109 @@ export async function loadPose() {
   loading = (async () => {
     const vision = await import(base() + 'vendor/mediapipe/vision_bundle.mjs');
     const files = await vision.FilesetResolver.forVisionTasks(base() + 'vendor/mediapipe/wasm');
-    const opts = (delegate) => ({
-      baseOptions: { modelAssetPath: base() + 'vendor/models/pose_landmarker_full.task', delegate },
-      runningMode: 'VIDEO', numPoses: 2,
-      minPoseDetectionConfidence: 0.4, minPosePresenceConfidence: 0.4, minTrackingConfidence: 0.4
+    const opts = (delegate, mode, n) => ({
+      baseOptions: { modelAssetPath: base() + 'vendor/models/pose_landmarker_heavy.task', delegate },
+      runningMode: mode, numPoses: n,
+      minPoseDetectionConfidence: 0.35, minPosePresenceConfidence: 0.35, minTrackingConfidence: 0.4
     });
-    try { landmarker = await vision.PoseLandmarker.createFromOptions(files, opts('GPU')); }
-    catch (e) { landmarker = await vision.PoseLandmarker.createFromOptions(files, opts('CPU')); }
+    const make = async (mode, n) => {
+      try { return await vision.PoseLandmarker.createFromOptions(files, opts('GPU', mode, n)); }
+      catch (e) { return vision.PoseLandmarker.createFromOptions(files, opts('CPU', mode, n)); }
+    };
+    landmarker = await make('VIDEO', 2);
+    // zweite Erkennung nur für vergrößerte Ausschnitte (Einzelbilder, ohne Verfolgung – sonst stört der Wechsel
+    // zwischen ganzem Bild und Ausschnitt die Verfolgung)
+    try { zoomer = await make('IMAGE', 2); } catch (e) { zoomer = null; }
     return landmarker;
   })();
   try { return await loading; } catch (e) { loading = null; throw e; }
 }
 
 // Ein Bild auswerten → Liste von Personen, je 33 Punkte {x, y, v} (Anteile des Videobildes, v = Sichtbarkeit)
-export function detectPose(video) {
-  if (!landmarker || !video.videoWidth) return [];
+function run(src) {
   const ts = Math.max(lastTs + 1, Math.round(performance.now()));   // muss immer steigen, auch nach Zurückspulen
   lastTs = ts;
-  const r = landmarker.detectForVideo(video, ts);
+  const r = landmarker.detectForVideo(src, ts);
   return (r.landmarks || []).map((lm) => lm.map((p) => ({ x: p.x, y: p.y, v: p.visibility ?? 1 })));
 }
+function box(lm) {
+  let x1 = 1, y1 = 1, x2 = 0, y2 = 0, n = 0;
+  for (const p of lm) if (p.v > 0.3) { x1 = Math.min(x1, p.x); y1 = Math.min(y1, p.y); x2 = Math.max(x2, p.x); y2 = Math.max(y2, p.y); n++; }
+  return n >= 6 ? { x1, y1, x2, y2 } : null;
+}
+// Ausschnitt um die Person vergrößert auswerten – kleine oder weiter entfernte Torwarte werden so viel besser
+// erkannt (die Erkennung arbeitet intern mit einem kleinen Bild)
+let crop = null, roi = null, roiAge = 0;
+function zoomed(video, b) {
+  const W = video.videoWidth, H = video.videoHeight;
+  const cx = (b.x1 + b.x2) / 2 * W, cy = (b.y1 + b.y2) / 2 * H;
+  const side = Math.min(Math.max(W, H), Math.max((b.x2 - b.x1) * W, (b.y2 - b.y1) * H) * 1.7, Math.max(W, H));
+  const sx = Math.max(0, Math.min(W - side, cx - side / 2)), sy = Math.max(0, Math.min(H - side, cy - side / 2));
+  const sw = Math.min(side, W), sh = Math.min(side, H);
+  if (!crop) crop = document.createElement('canvas');
+  const S = 512; crop.width = S; crop.height = Math.round(S * sh / sw);
+  crop.getContext('2d').drawImage(video, sx, sy, sw, sh, 0, 0, crop.width, crop.height);
+  const res = zoomer ? (zoomer.detect(crop).landmarks || []).map((lm) => lm.map((p) => ({ x: p.x, y: p.y, v: p.visibility ?? 1 }))) : run(crop);
+  return res.map((lm) => lm.map((p) => ({ x: (sx + p.x * sw) / W, y: (sy + p.y * sh) / H, v: p.v })));
+}
+// Gewählte Person (angetippt): TAGGO bleibt bei ihr, auch wenn jemand Größeres (Trainer) im Bild ist
+let target = null, last = null, lastMiss = 0;
+// Ausschnitt um die angetippte Stelle: etwa so groß wie ein Torwart, der weiter hinten im Tor steht
+// (aspect = Breite/Höhe des Videos – der Ausschnitt soll in Bildpunkten quadratisch sein)
+export function setPoseTarget(x, y, aspect = 16 / 9) {
+  const hy = 0.09, hx = hy / aspect;
+  target = { x, y, h: hy * 2 }; roi = { x1: x - hx, y1: y - hy, x2: x + hx, y2: y + hy }; roiAge = 0;
+}
+const centerOf = (lm) => { const b = box(lm); return b ? { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2, b } : null; };
+function choose(poses) {
+  const ok = poses.filter(plausible);
+  if (!target) return biggest(ok)[0] || null;
+  let best = null, bd = Infinity;
+  for (const lm of ok) {
+    const c = centerOf(lm); if (!c) continue;
+    const inside = target.x >= c.b.x1 - 0.03 && target.x <= c.b.x2 + 0.03 && target.y >= c.b.y1 - 0.05 && target.y <= c.b.y2 + 0.05;
+    // nicht auf eine viel größere/kleinere Person springen (Trainer im Vordergrund)
+    const h = c.b.y2 - c.b.y1, size = target.sure ? Math.max(h / target.h, target.h / h) : 1;
+    if (size > 1.8) continue;
+    const d = Math.hypot(c.x - target.x, (c.y - target.y) * 0.6) - (inside ? 1 : 0);
+    if (d < bd) { bd = d; best = lm; }
+  }
+  return best && bd < 0.15 ? best : null;
+}
+export function detectPose(video) {
+  if (!landmarker || !video.videoWidth) return [];
+  let poses = run(video);
+  const big = choose(poses);
+  let pick = big;
+  const b = big ? box(big) : (roiAge < 8 || target ? roi : null);
+  // nur zoomen, wenn die Person im ganzen Bild fehlt oder klein ist; den Ausschnitt nur nehmen, wenn er mehr erkennt
+  const score = (lm) => lm ? [13, 14, 15, 16, 25, 26, 27, 28].reduce((a, j) => a + lm[j].v, 0) : -1;
+  if (b && (!big || (b.y2 - b.y1) < 0.35)) {
+    try {
+      const z = biggest(zoomed(video, b))[0];
+      if (z && box(z) && score(z) > score(big)) pick = z;
+    } catch (e) { /* Ausschnitt geht nicht – dann ganzes Bild */ }
+  }
+  let nbox = pick && box(pick);
+  if (nbox && target) {
+    // bei der gewählten Person bleiben: nicht auf jemanden springen, der vorbeifährt (andere Größe, weit weg)
+    const cx = (nbox.x1 + nbox.x2) / 2, cy = (nbox.y1 + nbox.y2) / 2, h = nbox.y2 - nbox.y1;
+    // solange die Person noch nicht gefunden war, ist die Größe nur geschätzt: dann großzügiger
+    const far = Math.hypot(cx - target.x, (cy - target.y) * 0.6) > (target.sure ? Math.max(0.06, target.h * 0.6) : 0.15);
+    if (far || (target.sure && Math.max(h / target.h, target.h / h) > 1.8)) { pick = null; nbox = null; }
+    else target = target.sure ? { x: target.x * 0.5 + cx * 0.5, y: target.y * 0.5 + cy * 0.5, h: target.h * 0.5 + h * 0.5, sure: true } : { x: cx, y: cy, h, sure: true };
+  }
+  if (nbox) { roi = nbox; roiAge = 0; }
+  else {
+    roiAge++;
+    if (target) { const hy = target.h / 2 + 0.02, hx = hy * video.videoHeight / video.videoWidth; roi = { x1: target.x - hx, y1: target.y - hy, x2: target.x + hx, y2: target.y + hy }; }
+  }
+  // einzelne Aussetzer überbrücken: die letzte Erkennung bis zu 3 Bilder lang weiter zeigen
+  if (pick) { last = pick; lastMiss = 0; return [pick]; }
+  if (last && ++lastMiss <= 3) return [last];
+  return [];
+}
+export function resetPose() { roi = null; roiAge = 0; target = null; last = null; lastMiss = 0; }
 
 // Winkel der Linie a→b gegenüber der Waagerechten in Grad (im Videobild, mit Seitenverhältnis)
 export function tilt(a, b, aspect) {
@@ -64,12 +147,87 @@ export function tilt(a, b, aspect) {
 }
 
 const vis = (p) => p && p.v > 0.35 && p.x > -0.05 && p.x < 1.05 && p.y > -0.05 && p.y < 1.05;
+const visL = (p) => p && p.v > 0.15 && p.x > -0.1 && p.x < 1.1 && p.y > -0.1 && p.y < 1.1;   // lockerer (Ausrüstung verdeckt viel)
 
-// Zeichnen. rect = Videobild in Pixeln. opts: { trails: Map, gloves: true, shoulders: true }
+// Nur die größte Person (der Torwart steht vorne, Trainer und andere hinten sind kleiner)
+// Plausibel? Schultern und Hüfte erkannt, Hüfte unter den Schultern, Kopf über den Schultern
+function plausible(lm) {
+  const ok = (j) => lm[j] && lm[j].v > 0.5;
+  if (!ok(11) || !ok(12) || !(ok(23) || ok(24))) return false;
+  const shY = (lm[11].y + lm[12].y) / 2, hipY = ok(23) && ok(24) ? (lm[23].y + lm[24].y) / 2 : (ok(23) ? lm[23] : lm[24]).y;
+  if (hipY <= shY) return false;
+  if (lm[0] && lm[0].v > 0.5 && lm[0].y > shY + (hipY - shY) * 0.3) return false;
+  return true;
+}
+export function biggest(poses) {
+  let best = null, bs = -1;
+  for (const lm of poses) {
+    if (!plausible(lm)) continue;
+    let x1 = 1, y1 = 1, x2 = 0, y2 = 0;
+    for (const p of lm) if (visL(p)) { x1 = Math.min(x1, p.x); y1 = Math.min(y1, p.y); x2 = Math.max(x2, p.x); y2 = Math.max(y2, p.y); }
+    const s = Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
+    if (s > bs) { bs = s; best = lm; }
+  }
+  return best ? [best] : [];
+}
+
+// Torwart-Teile aus den Punkten: Kopf, Schultern, Handschuhe, Schienen (alles in Anteilen des Videobildes)
+// aspect = Breite/Höhe des Videos (für Abstände)
+export function goalieParts(lm, aspect) {
+  const mean = (ids, f = visL) => { const ps = ids.map((j) => lm[j]).filter(f); if (!ps.length) return null; return { x: ps.reduce((a, p) => a + p.x, 0) / ps.length, y: ps.reduce((a, p) => a + p.y, 0) / ps.length }; };
+  const dist = (a, b) => Math.hypot((b.x - a.x) * aspect, b.y - a.y);   // in Bildhöhen
+  const sh = visL(lm[11]) && visL(lm[12]) ? dist(lm[11], lm[12]) : null;
+  const unit = sh || 0.12;                                               // Schulterbreite als Maßstab
+  const out = { unit };
+  // Kopf: Mittelpunkt aus Nase, Augen, Ohren; Größe aus dem Ohrabstand oder der Schulterbreite
+  const head = mean([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  if (head) {
+    const ears = visL(lm[7]) && visL(lm[8]) ? dist(lm[7], lm[8]) : 0;
+    out.head = { x: head.x, y: head.y, r: Math.max(ears * 0.75, unit * 0.38) };
+  }
+  if (sh) out.shoulders = [lm[11], lm[12]];
+  // Handschuhe: Mitte aus Handgelenk, kleinem Finger, Zeigefinger und Daumen
+  for (const [key, ids] of [['gloveL', [15, 17, 19, 21]], ['gloveR', [16, 18, 20, 22]]]) {
+    const c = mean(ids);
+    if (c) out[key] = { x: c.x, y: c.y, s: unit * 0.75 };
+  }
+  // Schienen: vom Knie (etwas darüber) bis zur Fußspitze, so breit wie gut die halbe Schulterbreite
+  // Die Schienen verdecken die Beine: Knie und Knöchel werden oft zu hoch geschätzt – darum großzügig nach unten
+  // verlängern. Eine Schiene ist etwa so breit wie eine halbe bis ganze Schulterbreite.
+  const legOk = (p) => p && p.v > 0.03 && p.x > -0.1 && p.x < 1.1 && p.y > -0.1 && p.y < 1.2;
+  for (const [key, kn, an, toe, hip] of [['padL', 25, 27, 31, 23], ['padR', 26, 28, 32, 24]]) {
+    if (!legOk(lm[kn]) || !legOk(lm[an])) continue;
+    const K = lm[kn], A = lm[an], T = legOk(lm[toe]) ? lm[toe] : A;
+    const H = legOk(lm[hip]) ? lm[hip] : null;
+    if (A.y - K.y < unit * 0.15) continue;                         // Unterschenkel nicht sinnvoll erkannt
+    // oberes Ende: ein Stück über dem Knie Richtung Hüfte (Oberschenkelschutz der Schiene)
+    const top = H ? { x: K.x + (H.x - K.x) * 0.35, y: K.y + (H.y - K.y) * 0.35 } : K;
+    const low = { x: (A.x * 2 + T.x) / 3, y: Math.max(A.y, T.y) };
+    const bottom = { x: low.x + (low.x - K.x) * 0.2, y: low.y + (low.y - K.y) * 0.22 };
+    // unplausibel lange Schienen (Fehlerkennung) weglassen: eine Schiene ist höchstens ~2,6 Schulterbreiten lang
+    if (Math.hypot((bottom.x - top.x) * aspect, bottom.y - top.y) > unit * 2.6) continue;
+    out[key] = { top, knee: K, bottom, w: unit * 0.8 };
+  }
+  return out;
+}
+
+// Umriss einer Schiene als Punkte (Viereck entlang des Beins) – in Anteilen des Videobildes
+function padPoly(p, aspect) {
+  const dx = (p.bottom.x - p.top.x) * aspect, dy = p.bottom.y - p.top.y;
+  const len = Math.hypot(dx, dy) || 1;
+  const nx = -dy / len, ny = dx / len;                // Senkrechte (in Bildhöhen)
+  const hw = p.w / 2;
+  const off = (q, s) => ({ x: q.x + (nx * hw * s) / aspect, y: q.y + ny * hw * s });
+  return [off(p.top, 1), off(p.bottom, 1), off(p.bottom, -1), off(p.top, -1)];
+}
+
+// Zeichnen. rect = Videobild in Pixeln.
+// opts: { trails: Map, gloves, shoulders, goalie (Kopf, Handschuhe, Schienen als Formen), all (alle Personen) }
 export function drawPose(ctx, rect, poses, opts = {}) {
   const X = (p) => rect.x + p.x * rect.w, Y = (p) => rect.y + p.y * rect.h;
   const k = Math.max(0.6, rect.w / 900);
   const aspect = rect.w / (rect.h || 1);
+  const list = opts.all ? poses : biggest(poses);
   ctx.save();
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   // Spuren (Bewegungsablauf von Händen und Füßen)
@@ -86,57 +244,96 @@ export function drawPose(ctx, rect, poses, opts = {}) {
     }
     ctx.globalAlpha = 1;
   }
-  for (const lm of poses) {
-    // Knochen
+  const label = (txt, x, y, color) => {
+    const size = Math.round(14 * k);
+    ctx.font = `700 ${size}px "Segoe UI", system-ui, sans-serif`;
+    const tw = ctx.measureText(txt).width;
+    ctx.fillStyle = 'rgba(8,10,14,0.75)';
+    ctx.fillRect(x - tw / 2 - 5 * k, y - size - 3 * k, tw + 10 * k, size + 6 * k);
+    ctx.fillStyle = color; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+    ctx.fillText(txt, x, y + 2 * k);
+    ctx.textAlign = 'start';
+  };
+  for (const lm of list) {
+    // Knochen (bei Torwart-Ansicht dünner, die Ausrüstung steht im Vordergrund)
+    const thin = opts.goalie ? 0.6 : 1;
     for (const [a, b, side] of BONES) {
       if (!vis(lm[a]) || !vis(lm[b])) continue;
-      ctx.strokeStyle = 'rgba(0,0,0,0.55)'; ctx.lineWidth = 6 * k;
+      ctx.strokeStyle = 'rgba(0,0,0,0.5)'; ctx.lineWidth = 6 * k * thin;
       ctx.beginPath(); ctx.moveTo(X(lm[a]), Y(lm[a])); ctx.lineTo(X(lm[b]), Y(lm[b])); ctx.stroke();
-      ctx.strokeStyle = POSE_COLORS[side]; ctx.lineWidth = 3.2 * k;
+      ctx.strokeStyle = POSE_COLORS[side]; ctx.lineWidth = 3.2 * k * thin;
       ctx.beginPath(); ctx.moveTo(X(lm[a]), Y(lm[a])); ctx.lineTo(X(lm[b]), Y(lm[b])); ctx.stroke();
     }
-    // Gelenke
     for (const j of JOINTS) {
       const p = lm[j];
-      if (!vis(p)) continue;
-      const r = (BIG.has(j) ? 6.5 : 4.5) * k;
-      ctx.fillStyle = j === 0 ? '#ffffff' : j % 2 ? POSE_COLORS.l : POSE_COLORS.r;
+      if (!vis(p) || (opts.goalie && j <= 10)) continue;
+      const r = (BIG.has(j) ? 6.5 : 4.5) * k * thin;
+      ctx.fillStyle = j % 2 ? POSE_COLORS.l : POSE_COLORS.r;
       ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5 * k;
       ctx.beginPath(); ctx.arc(X(p), Y(p), r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     }
+    // Torwart: Kopf, Handschuhe, Schienen
+    if (opts.goalie) {
+      const g = goalieParts(lm, aspect);
+      const H = rect.h;
+      for (const key of ['padL', 'padR']) {
+        const pd = g[key]; if (!pd) continue;
+        const poly = padPoly(pd, aspect);
+        const col = key === 'padL' ? POSE_COLORS.l : POSE_COLORS.r;
+        ctx.fillStyle = col + '33'; ctx.strokeStyle = col; ctx.lineWidth = 3 * k;
+        ctx.beginPath(); poly.forEach((q, i) => (i ? ctx.lineTo(X(q), Y(q)) : ctx.moveTo(X(q), Y(q)))); ctx.closePath(); ctx.fill(); ctx.stroke();
+        // Knie-Punkt
+        ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(X(pd.knee), Y(pd.knee), 4 * k, 0, Math.PI * 2); ctx.fill();
+      }
+      for (const key of ['gloveL', 'gloveR']) {
+        const gl = g[key]; if (!gl) continue;
+        const col = key === 'gloveL' ? POSE_COLORS.l : POSE_COLORS.r;
+        const sz = gl.s * H;
+        ctx.fillStyle = col + '40'; ctx.strokeStyle = col; ctx.lineWidth = 3.5 * k;
+        ctx.beginPath(); ctx.roundRect ? ctx.roundRect(X(gl) - sz / 2, Y(gl) - sz / 2, sz, sz, sz * 0.18) : ctx.rect(X(gl) - sz / 2, Y(gl) - sz / 2, sz, sz);
+        ctx.fill(); ctx.stroke();
+      }
+      if (g.head) {
+        ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 3 * k; ctx.fillStyle = 'rgba(255,255,255,0.15)';
+        ctx.beginPath(); ctx.arc(X(g.head), Y(g.head), g.head.r * H, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      }
+      if (g.shoulders) {
+        const [a, b] = g.shoulders;
+        ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 4 * k;
+        ctx.beginPath(); ctx.moveTo(X(a), Y(a)); ctx.lineTo(X(b), Y(b)); ctx.stroke();
+      }
+      // Kopf über der Mitte zwischen den Schultern? (seitliche Neigung)
+      if (g.head && g.shoulders && opts.headLine) {
+        const m = { x: (g.shoulders[0].x + g.shoulders[1].x) / 2, y: (g.shoulders[0].y + g.shoulders[1].y) / 2 };
+        ctx.setLineDash([6 * k, 5 * k]); ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2 * k;
+        ctx.beginPath(); ctx.moveTo(X(m), Y(m)); ctx.lineTo(X(g.head), Y(g.head)); ctx.stroke(); ctx.setLineDash([]);
+      }
+    }
     // Hilfslinien mit Winkel: Handschuhe und Schultern
-    const helper = (a, b, color, label) => {
-      if (!vis(lm[a]) || !vis(lm[b])) return;
-      const deg = tilt(lm[a], lm[b], aspect);
+    const helper = (a, b, color, name) => {
+      if (!a || !b) return;
+      const deg = tilt(a, b, aspect);
+      const ok = Math.abs(deg) <= 5;
+      const col = opts.labels ? color : ok ? '#2ecc71' : Math.abs(deg) <= 12 ? '#f1c40f' : '#e74c3c';   // ohne Text: Farbe zeigt, ob gerade
       ctx.setLineDash([8 * k, 6 * k]);
-      ctx.strokeStyle = color; ctx.lineWidth = 2.4 * k;
-      // etwas über die Punkte hinaus verlängern
-      const ax = X(lm[a]), ay = Y(lm[a]), bx = X(lm[b]), by = Y(lm[b]);
+      ctx.strokeStyle = col; ctx.lineWidth = 2.8 * k;
+      const ax = X(a), ay = Y(a), bx = X(b), by = Y(b);
       const ex = (bx - ax) * 0.15, ey = (by - ay) * 0.15;
       ctx.beginPath(); ctx.moveTo(ax - ex, ay - ey); ctx.lineTo(bx + ex, by + ey); ctx.stroke();
       ctx.setLineDash([]);
-      const txt = `${label} ${Math.abs(deg).toFixed(0)}°`;
-      const size = Math.round(15 * k);
-      ctx.font = `700 ${size}px "Segoe UI", system-ui, sans-serif`;
-      const tw = ctx.measureText(txt).width;
-      const mx = (ax + bx) / 2, my = Math.min(ay, by) - 12 * k;
-      const ok = Math.abs(deg) <= 5;
-      ctx.fillStyle = 'rgba(8,10,14,0.78)';
-      ctx.fillRect(mx - tw / 2 - 6 * k, my - size - 4 * k, tw + 12 * k, size + 8 * k);
-      ctx.fillStyle = ok ? '#2ecc71' : Math.abs(deg) <= 12 ? '#f1c40f' : '#e74c3c';
-      ctx.textBaseline = 'bottom'; ctx.textAlign = 'center';
-      ctx.fillText(txt, mx, my + 2 * k);
-      ctx.textAlign = 'start';
+      if (opts.labels) label(`${name} ${Math.abs(deg).toFixed(0)}°`, (ax + bx) / 2, Math.min(ay, by) - 14 * k, ok ? '#2ecc71' : Math.abs(deg) <= 12 ? '#f1c40f' : '#e74c3c');
     };
-    if (opts.gloves !== false) helper(P.lWr, P.rWr, '#f1c40f', 'Handschuhe');
-    if (opts.shoulders) helper(P.lSh, P.rSh, '#e0e0e0', 'Schultern');
+    const gp = opts.goalie ? goalieParts(lm, aspect) : null;
+    const gL = gp ? gp.gloveL : vis(lm[P.lWr]) && lm[P.lWr], gR = gp ? gp.gloveR : vis(lm[P.rWr]) && lm[P.rWr];
+    if (opts.gloves !== false) helper(gL, gR, '#f1c40f', 'Handschuhe');
+    if (opts.shoulders) helper(vis(lm[P.lSh]) && lm[P.lSh], vis(lm[P.rSh]) && lm[P.rSh], '#e0e0e0', 'Schultern');
   }
   ctx.restore();
 }
 
 // Spuren fortschreiben: Hände (Handgelenke) und Füße (Knöchel) der ersten Person, bis zu `keep` Sekunden
 export function addTrail(trails, poses, t, keep = 3) {
-  const lm = poses[0];
+  const lm = biggest(poses)[0];
   const pts = { hl: P.lWr, hr: P.rWr, fl: P.lAn, fr: P.rAn };
   for (const [key, j] of Object.entries(pts)) {
     let arr = trails.get(key);
@@ -147,25 +344,43 @@ export function addTrail(trails, poses, t, keep = 3) {
   }
 }
 
-// Skelett als normale Zeichnung (Linien, Punkte, Text) – damit es gespeichert, präsentiert und exportiert wird
-export function poseToShapes(poses, aspect) {
+// Skelett als normale Zeichnung (Linien, Punkte, Formen, Text) – damit es gespeichert, präsentiert und exportiert wird
+export function poseToShapes(poses, aspect, opts = {}) {
   const shapes = [];
-  for (const lm of poses) {
+  for (const lm of opts.all ? poses : biggest(poses)) {
     for (const [a, b, side] of BONES) {
       if (!vis(lm[a]) || !vis(lm[b])) continue;
-      shapes.push({ type: 'line', pts: [{ x: lm[a].x, y: lm[a].y }, { x: lm[b].x, y: lm[b].y }], color: POSE_COLORS[side], w: 3, dash: false });
+      shapes.push({ type: 'line', pts: [{ x: lm[a].x, y: lm[a].y }, { x: lm[b].x, y: lm[b].y }], color: POSE_COLORS[side], w: opts.goalie ? 2 : 3, dash: false });
     }
-    for (const j of JOINTS) {
-      const p = lm[j];
-      if (!vis(p)) continue;
-      const r = BIG.has(j) ? 0.008 : 0.006;
-      shapes.push({ type: 'ellipse', pts: [{ x: p.x - r, y: p.y - r * aspect }, { x: p.x + r, y: p.y + r * aspect }], color: j % 2 ? POSE_COLORS.l : POSE_COLORS.r, w: 3, dash: false });
+    if (!opts.goalie) {
+      for (const j of JOINTS) {
+        const p = lm[j];
+        if (!vis(p)) continue;
+        const r = BIG.has(j) ? 0.008 : 0.006;
+        shapes.push({ type: 'ellipse', pts: [{ x: p.x - r, y: p.y - r * aspect }, { x: p.x + r, y: p.y + r * aspect }], color: j % 2 ? POSE_COLORS.l : POSE_COLORS.r, w: 3, dash: false });
+      }
     }
-    if (vis(lm[P.lWr]) && vis(lm[P.rWr])) {
-      const a = lm[P.lWr], b = lm[P.rWr];
-      shapes.push({ type: 'line', pts: [{ x: a.x, y: a.y }, { x: b.x, y: b.y }], color: '#f1c40f', w: 3, dash: true });
-      const deg = Math.abs(tilt(a, b, aspect));
-      shapes.push({ type: 'text', pts: [{ x: (a.x + b.x) / 2 - 0.05, y: Math.min(a.y, b.y) - 0.07 }], color: '#f1c40f', size: 24, style: 'dark', text: `Handschuhe ${deg.toFixed(0)}°` });
+    let gL = vis(lm[P.lWr]) && lm[P.lWr], gR = vis(lm[P.rWr]) && lm[P.rWr];
+    if (opts.goalie) {
+      const g = goalieParts(lm, aspect);
+      for (const key of ['padL', 'padR']) {
+        const pd = g[key]; if (!pd) continue;
+        const poly = padPoly(pd, aspect);
+        shapes.push({ type: 'free', pts: [...poly, poly[0]].map((q) => ({ x: q.x, y: q.y })), color: key === 'padL' ? POSE_COLORS.l : POSE_COLORS.r, w: 3, dash: false });
+      }
+      for (const key of ['gloveL', 'gloveR']) {
+        const gl = g[key]; if (!gl) continue;
+        const hx = gl.s / 2 / aspect, hy = gl.s / 2;
+        shapes.push({ type: 'rect', pts: [{ x: gl.x - hx, y: gl.y - hy }, { x: gl.x + hx, y: gl.y + hy }], color: key === 'gloveL' ? POSE_COLORS.l : POSE_COLORS.r, w: 4, dash: false });
+      }
+      if (g.head) shapes.push({ type: 'ellipse', pts: [{ x: g.head.x - g.head.r / aspect, y: g.head.y - g.head.r }, { x: g.head.x + g.head.r / aspect, y: g.head.y + g.head.r }], color: '#ffffff', w: 3, dash: false });
+      if (g.shoulders) shapes.push({ type: 'line', pts: g.shoulders.map((q) => ({ x: q.x, y: q.y })), color: '#ffffff', w: 4, dash: false });
+      gL = g.gloveL || null; gR = g.gloveR || null;
+    }
+    if (gL && gR) {
+      const deg = Math.abs(tilt(gL, gR, aspect));
+      shapes.push({ type: 'line', pts: [{ x: gL.x, y: gL.y }, { x: gR.x, y: gR.y }], color: deg <= 5 ? '#2ecc71' : deg <= 12 ? '#f1c40f' : '#e74c3c', w: 3, dash: true });
+      if (opts.labels) shapes.push({ type: 'text', pts: [{ x: (gL.x + gR.x) / 2 - 0.05, y: Math.min(gL.y, gR.y) - 0.09 }], color: '#f1c40f', size: 24, style: 'dark', text: `Handschuhe ${deg.toFixed(0)}°` });
     }
   }
   return shapes;

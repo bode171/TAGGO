@@ -438,3 +438,5 @@ body.picking-color .stage { cursor: crosshair; }
 .tb-preview { align-self: flex-start; padding: 6px 12px; font-weight: 700; font-size: 18px; border-radius: 2px; background-image: none; text-shadow: none; }
 .tb-custom { background-image: linear-gradient(45deg, rgba(127,127,127,.12) 25%, transparent 25%, transparent 75%, rgba(127,127,127,.12) 75%); background-size: 16px 16px; }
 .pose-bar { top: auto; bottom: 10px; }
+.trim-rng { display: inline-flex; gap: 6px; flex-wrap: wrap; align-items: center; padding: 3px; border-radius: 8px; background: rgba(241,196,15,0.12); }
+.trim-dlg .btn:disabled { opacity: 0.45; cursor: default; }

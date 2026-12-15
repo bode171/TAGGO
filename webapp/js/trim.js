@@ -63,7 +63,13 @@ export function openTrimEditor({ v, url, openModal, closeModal, first = false })
     const W = () => strip.clientWidth || 1;
     // Sichtbarer Ausschnitt des Streifens: ganzes Video oder mit der Lupe 3 Minuten rund um die aktuelle Stelle
     const ZOOM = 180;
-    let va = 0, vb = dur || 1, zoom = false, mark = null;   // mark = Anfang eines Bereichs, der gerade markiert wird
+    let va = 0, vb = dur || 1, zoom = false;
+    // „Bereich entfernen“: rng = { a, b } (Anfang/Ende, noch nicht gesetzt = null) solange markiert wird
+    let rng = null;
+    // Rückgängig: Zustand vor jeder Änderung merken
+    const hist = [];
+    const snap = () => { hist.push({ start, end, mids: mids.map((m) => ({ ...m })) }); if (hist.length > 50) hist.shift(); };
+    const undo = () => { const h = hist.pop(); if (!h) return; start = h.start; end = h.end; mids.length = 0; mids.push(...h.mids); render(); };
     const xOf = (t) => clamp(((t - va) / ((vb - va) || 1)) * W(), -18, W() + 18);   // mit Lupe: außerhalb = am Rand
     const tOf = (x) => clamp(va + (x / W()) * (vb - va), 0, dur);
     function setView(center) {
@@ -111,21 +117,27 @@ export function openTrimEditor({ v, url, openModal, closeModal, first = false })
         const box = el('div', { class: 'trim-cut mid', style: { left: xOf(m.s) + 'px', width: Math.max(6, xOf(m.e) - xOf(m.s)) + 'px' } });
         box.appendChild(handle('ml', () => m.s, (t) => { m.s = clamp(t, start, m.e - 1); }));
         box.appendChild(handle('mr', () => m.e, (t) => { m.e = clamp(t, m.s + 1, end); }));
-        box.appendChild(el('button', { class: 'trim-x', title: 'Diesen Bereich doch behalten', text: '✕', onclick: (e) => { e.stopPropagation(); mids.splice(i, 1); render(); } }));
+        box.appendChild(el('button', { class: 'trim-x', title: 'Diesen Bereich doch behalten', text: '✕', onclick: (e) => { e.stopPropagation(); snap(); mids.splice(i, 1); render(); } }));
         layer.appendChild(box);
       });
-      if (mark != null) {
-        const a = Math.min(mark, prev.currentTime || 0), b = Math.max(mark, prev.currentTime || 0);
+      if (rng && (rng.a != null || rng.b != null)) {
+        const [a, b] = rngSpan();
         layer.appendChild(el('div', { class: 'trim-cut mark', style: { left: xOf(a) + 'px', width: Math.max(2, xOf(b) - xOf(a)) + 'px' } }));
       }
-      markBtn.textContent = mark == null ? '✂ Ab hier wegschneiden' : '✂ Bis hier wegschneiden';
-      markBtn.classList.toggle('primary', mark != null);
-      markCancel.style.display = mark == null ? 'none' : '';
+      rangeBtn.style.display = rng ? 'none' : '';
+      rngBox.style.display = rng ? '' : 'none';
+      aBtn.classList.toggle('primary', !!rng && rng.a == null);
+      aBtn.textContent = rng && rng.a != null ? `Anfang: ${fmtTime(rng.a, false)}` : '1 · Anfang hier';
+      bBtn.classList.toggle('primary', !!rng && rng.a != null && rng.b == null);
+      bBtn.textContent = rng && rng.b != null ? `Ende: ${fmtTime(rng.b, false)}` : '2 · Ende hier';
+      cutBtn.disabled = !(rng && rng.a != null && rng.b != null && Math.abs(rng.b - rng.a) >= 0.5);
+      cutBtn.classList.toggle('primary', !cutBtn.disabled);
+      undoBtn.disabled = !hist.length;
       zoomBtn.classList.toggle('on', zoom);
       const cuts = result();
       sumLbl.innerHTML = `Spiel von <b>${fmtTime(start, false)}</b> bis <b>${fmtTime(end, false)}</b>`
         + (mids.length ? ` · ${mids.length} Bereich${mids.length > 1 ? 'e' : ''} dazwischen weggeschnitten` : '')
-        + (mark != null ? ` · <b>markiert ab ${fmtTime(mark, false)}</b> – zur Stelle gehen, wo es weitergeht, dann „Bis hier wegschneiden“` : '')
+        + (rng ? (rng.a == null ? ' · <b>Zum Anfang des Bereichs gehen und „Anfang hier“ tippen</b>' : rng.b == null ? ' · <b>Zum Ende des Bereichs gehen und „Ende hier“ tippen</b>' : ' · <b>Jetzt „✂ Cut“ tippen</b>') : '')
         + ` · bleibt: <b>${fmtTime(keptLength(cuts, dur), false)}</b> von ${fmtTime(dur, false)}`;
       moveHead();
     }
@@ -135,6 +147,7 @@ export function openTrimEditor({ v, url, openModal, closeModal, first = false })
         e.preventDefault(); e.stopPropagation();
         h.setPointerCapture(e.pointerId);
         prev.pause();
+        snap();
         const r = strip.getBoundingClientRect();
         const move = (ev) => { set(tOf(ev.clientX - r.left)); setTime(get()); render(); };
         const up = () => { h.removeEventListener('pointermove', move); h.removeEventListener('pointerup', up); h.removeEventListener('pointercancel', up); };
@@ -145,7 +158,7 @@ export function openTrimEditor({ v, url, openModal, closeModal, first = false })
     function moveHead() {
       const t = prev.currentTime || 0;
       if (zoom && (t < va || t > vb)) { setView(t); render(); redrawThumbs(); return; }
-      if (mark != null) { const m = layer.querySelector('.trim-cut.mark'); if (m) { const a = Math.min(mark, t), b = Math.max(mark, t); m.style.left = xOf(a) + 'px'; m.style.width = Math.max(2, xOf(b) - xOf(a)) + 'px'; } }
+      if (rng && (rng.a == null) !== (rng.b == null)) { const m = layer.querySelector('.trim-cut.mark'); if (m) { const [a, b] = rngSpan(); m.style.left = xOf(a) + 'px'; m.style.width = Math.max(2, xOf(b) - xOf(a)) + 'px'; } }
       head.style.left = xOf(t) + 'px';
       timeLbl.textContent = fmtTime(t, false) + ' / ' + fmtTime(dur, false);
     }
@@ -168,24 +181,31 @@ export function openTrimEditor({ v, url, openModal, closeModal, first = false })
     prev.addEventListener('play', () => { playBtn.textContent = '❚❚'; });
     prev.addEventListener('pause', () => { playBtn.textContent = '▶︎'; });
     const jump = (d) => { prev.pause(); setTime((prev.currentTime || 0) + d); };
-    const markBtn = el('button', { class: 'btn', title: 'Anfang und Ende eines Bereichs markieren (z. B. Werbung oder Wiederholung) – er wird herausgeschnitten', onclick: () => {
-      const t = clamp(prev.currentTime || 0, start, end);
-      if (mark == null) { mark = t; render(); return; }
-      const a = Math.min(mark, t), b = Math.max(mark, t);
-      mark = null;
-      if (b - a >= 0.5) mids.push({ s: a, e: b }); else toast2('Der Bereich ist zu kurz – erst ein Stück weiter spielen oder springen.');
-      render();
+    // markierter Bereich (ein gesetzter Punkt + aktuelle Stelle, oder beide Punkte)
+    function rngSpan() {
+      const t = prev.currentTime || 0;
+      const a = rng.a != null ? rng.a : t, b = rng.b != null ? rng.b : t;
+      return [Math.min(a, b), Math.max(a, b)];
+    }
+    const here = () => clamp(prev.currentTime || 0, start, end);
+    const rangeBtn = el('button', { class: 'btn primary', text: '✂ Bereich entfernen', title: 'Einen Bereich mitten im Video herausschneiden (z. B. Werbung oder Wiederholung): Anfang setzen, Ende setzen, Cut', onclick: () => { prev.pause(); rng = { a: null, b: null }; render(); } });
+    const aBtn = el('button', { class: 'btn', title: 'Anfang des Bereichs, der weg soll, an die aktuelle Stelle setzen', onclick: () => { rng.a = here(); render(); } });
+    const bBtn = el('button', { class: 'btn', title: 'Ende des Bereichs, der weg soll, an die aktuelle Stelle setzen', onclick: () => { rng.b = here(); render(); } });
+    const cutBtn = el('button', { class: 'btn', text: '✂ Cut', title: 'Den markierten Bereich herausschneiden', onclick: () => {
+      const [a, b] = rngSpan();
+      snap(); mids.push({ s: a, e: b }); rng = null; render();
     } });
-    const markCancel = el('button', { class: 'btn ghost', text: 'Markieren abbrechen', onclick: () => { mark = null; render(); } });
+    const rngCancel = el('button', { class: 'btn ghost', text: '✕ Doch nicht', title: 'Markieren abbrechen, nichts schneiden', onclick: () => { rng = null; render(); } });
+    const rngBox = el('span', { class: 'trim-rng' }, [aBtn, bBtn, cutBtn, rngCancel]);
+    const undoBtn = el('button', { class: 'btn', text: '↶ Rückgängig', title: 'Den letzten Schnitt oder die letzte Änderung zurücknehmen', onclick: undo });
     const zoomBtn = el('button', { class: 'btn small', text: '🔍 Lupe', title: 'Streifen vergrößern: zeigt 3 Minuten rund um die aktuelle Stelle', onclick: () => {
       zoom = !zoom; setView(prev.currentTime || 0); render(); redrawThumbs();
     } });
-    const toast2 = (msg) => { sumLbl.innerHTML = msg; setTimeout(render, 2500); };
 
     const node = el('div', { class: 'trim-dlg' }, [
       el('h2', { text: '✂ Video zuschneiden' }),
       el('p', { class: 'muted small', html: (first ? 'Gleich zu Beginn: ' : '') + 'Zieh die <b>gelben Griffe</b> an den Anfang und das Ende des Spiels – Warm-up und Ehrung werden ausgeblendet. '
-        + 'Werbung, Wiederholungen oder Pausen mittendrin: zum Anfang gehen, <b>„Ab hier wegschneiden“</b>, dann zum Ende gehen, <b>„Bis hier wegschneiden“</b>. '
+        + 'Werbung, Wiederholungen oder Pausen mittendrin: <b>„✂ Bereich entfernen“</b>, dann <b>Anfang</b> und <b>Ende</b> setzen und <b>„Cut“</b>. Vertan? <b>„↶ Rückgängig“</b>. '
         + 'Mit der <b>🔍 Lupe</b> geht es sekundengenau. Das Original bleibt unverändert, du kannst es jederzeit wieder ändern.' }),
       prev,
       el('div', { class: 'trim-ctrl' }, [
@@ -199,20 +219,21 @@ export function openTrimEditor({ v, url, openModal, closeModal, first = false })
         timeLbl,
         zoomBtn,
         el('span', { class: 'spacer' }),
-        el('button', { class: 'btn small', text: 'Spiel beginnt hier', title: 'Linken Griff an diese Stelle setzen', onclick: () => { start = clamp(prev.currentTime || 0, 0, end - 5); render(); } }),
-        el('button', { class: 'btn small', text: 'Spiel endet hier', title: 'Rechten Griff an diese Stelle setzen', onclick: () => { end = clamp(prev.currentTime || 0, start + 5, dur); render(); } })
+        el('button', { class: 'btn small', text: 'Spiel beginnt hier', title: 'Linken Griff an diese Stelle setzen', onclick: () => { snap(); start = clamp(prev.currentTime || 0, 0, end - 5); render(); } }),
+        el('button', { class: 'btn small', text: 'Spiel endet hier', title: 'Rechten Griff an diese Stelle setzen', onclick: () => { snap(); end = clamp(prev.currentTime || 0, start + 5, dur); render(); } })
       ]),
       strip,
       sumLbl,
       el('div', { class: 'actions' }, [
-        markBtn,
-        markCancel,
+        rangeBtn,
+        rngBox,
+        undoBtn,
         el('button', { class: 'btn ghost', text: 'Drittelpause', title: 'Schneidet ab dieser Stelle 15 Minuten weg – mit den Griffen genau anpassen', onclick: () => {
           const t = clamp(prev.currentTime || 0, start, end - 2);
-          mids.push({ s: t, e: Math.min(end, t + 15 * 60) });
+          snap(); mids.push({ s: t, e: Math.min(end, t + 15 * 60) });
           render();
         } }),
-        el('button', { class: 'btn ghost', text: 'Zurücksetzen', onclick: () => { start = 0; end = dur; mids.length = 0; mark = null; render(); } }),
+        el('button', { class: 'btn ghost', text: 'Zurücksetzen', onclick: () => { snap(); start = 0; end = dur; mids.length = 0; rng = null; render(); } }),
         el('span', { class: 'spacer' }),
         el('button', { class: 'btn', text: first ? 'Überspringen' : 'Abbrechen', onclick: () => finish(null) }),
         el('button', { class: 'btn primary', text: 'Übernehmen', onclick: () => finish(result()) })
