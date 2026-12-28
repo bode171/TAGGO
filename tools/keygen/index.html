@@ -64,9 +64,14 @@
         <span id="online" class="online muted small"></span>
         <input id="search" placeholder="Suchen …" autocomplete="off">
       </div>
+      <div class="row tidy">
+        <button id="delSel" class="warn" disabled>Ausgewählte löschen</button>
+        <button id="selOld">Abgelaufene auswählen</button>
+        <button id="undo" class="hidden">↶ Rückgängig</button>
+      </div>
       <div class="tablewrap">
         <table>
-          <thead><tr><th>Name</th><th>Geräte-ID</th><th>Ausgestellt</th><th>Gültig bis</th><th>Status</th><th>Key</th><th></th></tr></thead>
+          <thead><tr><th class="chk"><input type="checkbox" id="all" title="Alle auswählen"></th><th>Name</th><th>Geräte-ID</th><th>Ausgestellt</th><th>Gültig bis</th><th>Status</th><th>Key</th><th></th></tr></thead>
           <tbody id="rows"></tbody>
         </table>
         <div id="empty" class="muted empty hidden">Noch keine Keys ausgestellt.</div>

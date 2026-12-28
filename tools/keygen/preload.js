@@ -12,6 +12,8 @@ contextBridge.exposeInMainWorld('kg', {
   chooseFolder: call('kg:chooseFolder'),
   openFolder: call('kg:openFolder'),
   remove: call('kg:delete'),
+  undelete: call('kg:undelete'),
+  onOnline: (fn) => ipcRenderer.on('kg:online', () => fn()),
   block: call('kg:block'),
   upload: call('kg:upload'),
   setToken: call('kg:setToken'),

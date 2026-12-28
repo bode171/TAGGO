@@ -14,6 +14,7 @@ const CONFIG = () => path.join(app.getPath('userData'), 'einstellungen.json');
 const KEYFILE = 'privater-schluessel.pem';
 const DB = 'lizenzen.json';
 const CSV = 'ausgestellte-lizenzen.csv';
+const WEG = 'geloeschte-lizenzen.json';          // Papierkorb: gelöschte Keys (für „Rückgängig“)
 const SPERR = 'sperrliste.json';                 // gesperrte Keys mit Namen (nur hier lokal)
 const REPO = 'bode171/TAGGO';                    // dorthin (Zweig "sperrliste") geht die öffentliche Liste – nur Prüfsummen
 
@@ -134,7 +135,7 @@ function statusOf(r, blocked) {
 
 function state() {
   const bl = priv ? blockedIds() : new Set();
-  return { folder, hasKey: !!priv, online: priv ? onlineState() : null, rows: priv ? loadDb().map((r) => ({ ...r, status: statusOf(r, bl) })) : [] };
+  return { folder, hasKey: !!priv, undo: priv && loadWeg().length ? loadWeg().pop().keys.length : 0, online: priv ? onlineState() : null, rows: priv ? loadDb().map((r) => ({ ...r, status: statusOf(r, bl) })) : [] };
 }
 
 // ---------- Fenster ----------
@@ -187,11 +188,31 @@ ipcMain.handle('kg:issue', (e, { name, device, mode, until }) => {
   return { ok: true, row: { ...row, status: statusOf(row) } };
 });
 
-// Key aus der Liste löschen (funktioniert beim Kunden weiter – dafür gibt es Sperren)
-ipcMain.handle('kg:delete', (e, key) => {
-  const rows = loadDb().filter((r) => r.key !== key);
+// Keys aus der Liste löschen (funktionieren beim Kunden weiter – dafür gibt es Sperren).
+// Gelöschte Keys kommen in den Papierkorb, damit sich das Löschen zurücknehmen lässt.
+const loadWeg = () => readJson(path.join(folder, WEG), []);
+function saveRows(rows) {
   writeJson(dbFile(), rows);
-  try { writeCsv(rows, path.join(folder, CSV)); } catch (err) { /* egal */ }
+  try { writeCsv(rows, path.join(folder, CSV)); } catch (err) { /* CSV ist in Excel geöffnet – egal */ }
+}
+ipcMain.handle('kg:delete', (e, keys) => {
+  const set = new Set([].concat(keys));
+  const rows = loadDb();
+  const gone = rows.map((r, pos) => ({ ...r, pos })).filter((r) => set.has(r.key));
+  if (!gone.length) return state();
+  writeJson(path.join(folder, WEG), [...loadWeg(), { geloescht: new Date().toISOString(), keys: gone }]);   // erst sichern, dann löschen
+  saveRows(rows.filter((r) => !set.has(r.key)));
+  return state();
+});
+// Letztes Löschen zurücknehmen
+ipcMain.handle('kg:undelete', () => {
+  const weg = loadWeg();
+  const last = weg.pop();
+  if (!last) return state();
+  const rows = loadDb();
+  for (const { pos, ...r } of last.keys) if (!rows.some((x) => x.key === r.key)) rows.splice(Math.min(pos, rows.length), 0, r);
+  saveRows(rows);
+  writeJson(path.join(folder, WEG), weg);
   return state();
 });
 // Key sperren oder entsperren, dann die Liste hochladen
@@ -276,7 +297,15 @@ ipcMain.handle('kg:openFolder', () => { shell.openPath(folder); return true; });
 app.whenReady().then(() => {
   loadFolder();
   createWindow();
-  // Sperrliste, die noch nicht hochgeladen werden konnte, jetzt nachholen
-  if (priv && loadSperr().ausstehend && getToken()) uploadSperr();
+  // Sperrliste, die noch nicht hochgeladen werden konnte, jetzt und dann alle 30 Sekunden nachholen
+  let busy = false;
+  const retry = async () => {
+    if (busy || !priv || !loadSperr().ausstehend || !getToken()) return;
+    busy = true;
+    const up = await uploadSperr();
+    busy = false;
+    if (up.ok && win && !win.isDestroyed()) win.webContents.send('kg:online');
+  };
+  retry(); setInterval(retry, 30000);
 });
 app.on('window-all-closed', () => app.quit());

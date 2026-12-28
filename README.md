@@ -38,7 +38,8 @@ Meldet der Mac „TAGGO ist beschädigt“, im Programm **Terminal** einmal eing
 (Für eine Version ohne diese Meldungen braucht man ein Apple-Entwicklerkonto, ca. 99 € im Jahr.)
 
 **Neue Version:** Dateien auf GitHub ersetzen, in `package.json` die `version` erhöhen (z. B. `1.0.1`). GitHub baut automatisch neu.
-Die Setup.exe einfach über die alte Version installieren. Projekte und Panels bleiben erhalten.
+Die Setup.exe einfach starten: Sie aktualisiert TAGGO ohne Nachfragen und startet es danach. Nichts vorher deinstallieren.
+Projekte, Panels und Lizenz-Key bleiben erhalten.
 
 ## Lizenz-Keys
 
@@ -63,10 +64,12 @@ Das prüft `npm test` vor jedem Bau automatisch.
 Liegt der Lizenz-Ordner woanders, einfach **Ordner ändern …** klicken. Standard: `DokumenteReifenplatzer-Lizenz`.
 
 **Key sperren oder löschen (ab 1.10.0):** In der Key-Liste hat jede Zeile **Sperren** und **Löschen**.
-- **Sperren:** Der Key funktioniert nicht mehr – am PC nach dem nächsten Start bzw. spätestens nach 6 Stunden, in der Web-App beim nächsten Öffnen.
+- **Sperren:** Der Key funktioniert nicht mehr – am PC innerhalb von etwa 1 bis 2 Minuten, in der Web-App nach etwa 2 bis 3 Minuten, auch wenn TAGGO gerade läuft (ab 1.13.0).
+  Ist das Gerät offline, greift die Sperre, sobald es wieder Internet hat.
   **Entsperren** macht es rückgängig. Dafür lädt der Keygen eine Sperrliste zu GitHub hoch (nur unlesbare Kennungen, keine Namen).
   Einmalig nötig: **GitHub-Zugang …** im Keygen – dort steht Schritt für Schritt, wie man den Zugang (Token) erstellt.
   Ohne Internet merkt sich der Keygen die Sperre und lädt sie später hoch („ausstehend“).
+- **Ausmisten:** Keys ankreuzen (oder **Abgelaufene auswählen**) und **Ausgewählte löschen**. **↶ Rückgängig** holt sie zurück.
 - **Löschen:** entfernt den Key nur aus der Liste im Keygen. Der Key selbst funktioniert weiter – soll er nicht mehr gehen, erst sperren.
 - Am PC wirkt das Sperren erst ab Version 1.10.0 (älteren Versionen fehlt die Prüfung). Die Web-App ist immer aktuell.
 

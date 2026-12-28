@@ -40,6 +40,35 @@ const ID_SALT = 3;                 // Prüfzeichen der Geräte-ID (anders als be
 // Gesperrte Keys stehen (nur als Prüfsumme, ohne Namen) in einer Datei auf GitHub. Der Keygen lädt sie hoch,
 // TAGGO liest sie beim Start, wenn Internet da ist. Die zuletzt gelesene Liste wird gespeichert (gilt auch offline).
 const SPERR_URL = 'https://raw.githubusercontent.com/bode171/TAGGO/sperrliste/sperrliste.json';
+// Die Adresse oben liefert GitHub bis zu 5 Minuten lang veraltet aus. Damit eine Sperre sofort gilt, wird zuerst
+// der neueste Stand des Zweigs "sperrliste" abgefragt (nie veraltet) und dann genau dieser Stand geladen.
+const SPERR_REFS = 'https://github.com/bode171/TAGGO.git/info/refs?service=git-upload-pack';
+const SPERR_STAND = (sha) => `https://raw.githubusercontent.com/bode171/TAGGO/${sha}/sperrliste.json`;
+// Liefert eine Funktion: neue Liste (Array) oder null, wenn sich nichts geändert hat bzw. kein Internet da ist
+function blocklistReader(fetchFn = fetch) {
+  let sha = '', stand = '';
+  const get = (url) => fetchFn(url, { cache: 'no-store', signal: AbortSignal.timeout(10000) });
+  return async () => {
+    try {
+      let next = '';
+      try {
+        const r = await get(SPERR_REFS);
+        const m = r.ok && /([0-9a-f]{40}) refs\/heads\/sperrliste\b/.exec(await r.text());
+        next = m ? m[1] : '';
+      } catch (e) { /* Ausweichweg unten */ }
+      if (next && next === sha) return null;
+      const res = await get(next ? SPERR_STAND(next) : SPERR_URL + '?t=' + Date.now());
+      if (!res.ok) return null;
+      const obj = await res.json();
+      const list = parseBlocklist(obj);
+      if (!list) return null;
+      if (!next && stand && String(obj.stand || '') <= stand) return null;   // veraltete Fassung vom Ausweichweg
+      if (next) sha = next;
+      stand = String(obj.stand || '');
+      return list;
+    } catch (e) { return null; }
+  };
+}
 // Kennung eines Keys für die Sperrliste (aus dem Key in Normalform, siehe decodeKey().key)
 function keyId(canonicalKey) {
   return crypto.createHash('sha256').update('TAGGO-Key|' + canonicalKey).digest('hex').slice(0, 16);
@@ -319,4 +348,4 @@ function fmtDate(iso) {
   return `${d}.${m}.${y}`;
 }
 
-module.exports = { SPERR_URL, keyId, parseBlocklist, createLicense, decodeKey, fmtDate, normDeviceCode, deviceCodeProblem, makeKeyV2, b32clean, idFromSource, machineId };
+module.exports = { SPERR_URL, blocklistReader, keyId, parseBlocklist, createLicense, decodeKey, fmtDate, normDeviceCode, deviceCodeProblem, makeKeyV2, b32clean, idFromSource, machineId };

@@ -104,6 +104,7 @@ const saveProject = debounce(saveProjectNow, 400);
 const saveSettings = debounce(() => api.saveSettings(S.settings), 400);
 const savePanels = debounce(() => api.savePanels(S.panels), 300);
 window.addEventListener('beforeunload', () => { saveProject.flush(); });
+window.taggoSichern = () => saveProject.flush();   // vor dem Wechsel zur Key-Seite (Key gesperrt)
 
 function pushUndo() {
   if (!S.project) return;

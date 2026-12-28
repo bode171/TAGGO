@@ -1,7 +1,7 @@
 {
   "name": "taggo",
   "productName": "TAGGO",
-  "version": "1.12.0",
+  "version": "1.13.0",
   "description": "Videoanalyse für Eishockey und Teamsport – taggen, zeichnen, vergleichen, exportieren",
   "main": "main.js",
   "author": "TAGGO",
@@ -51,9 +51,10 @@
       "icon": "build/icon.png"
     },
     "nsis": {
-      "oneClick": false,
+      "oneClick": true,
       "perMachine": false,
-      "allowToChangeInstallationDirectory": true,
+      "deleteAppDataOnUninstall": false,
+      "runAfterFinish": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "TAGGO",

@@ -21,6 +21,8 @@
   var CLOCK_TOLERANCE = 2 * DAY;
   // Sperrliste (wie lizenz.js): gesperrte Keys als Prüfsumme, vom Keygen auf GitHub hochgeladen
   var SPERR_URL = 'https://raw.githubusercontent.com/bode171/TAGGO/sperrliste/sperrliste.json';
+  var SPERR_REF = 'https://api.github.com/repos/bode171/TAGGO/git/ref/heads/sperrliste';
+  var sperrSha = '', sperrStand = '';
 
   // ---------- Base32 (Crockford) ----------
   function b32clean(text) {
@@ -257,8 +259,21 @@
       refreshBlocklist: function () {
         var self = this;
         if (typeof fetch !== 'function') return Promise.resolve(null);
-        return fetch(SPERR_URL + '?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; })
-          .then(function (j) { var list = parseBlocklist(j); return list ? self.applyBlocklist(list) : null; })
+        // zuerst den neuesten Stand erfragen (die feste Adresse ist bis zu 5 Minuten veraltet)
+        return fetch(SPERR_REF, { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; })
+          .then(function (ref) {
+            var sha = ref && ref.object && /^[0-9a-f]{40}$/.test(ref.object.sha) ? ref.object.sha : '';
+            if (sha && sha === sperrSha) return null;
+            return fetch(sha ? SPERR_URL.replace('/sperrliste/', '/' + sha + '/') : SPERR_URL + '?t=' + Date.now(), { cache: 'no-store' })
+              .then(function (r) { return r.ok ? r.json() : null; })
+              .then(function (j) {
+                var list = parseBlocklist(j);
+                if (!list || (!sha && sperrStand && String(j.stand || '') <= sperrStand)) return null;
+                if (sha) sperrSha = sha;
+                sperrStand = String(j.stand || '');
+                return self.applyBlocklist(list);
+              });
+          })
           .catch(function () { return null; });
       },
       activate: function (key, now) {

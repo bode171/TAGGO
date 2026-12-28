@@ -508,7 +508,7 @@
     licenseGate: function () {
       return licenseScreen(false).then(function (st) {
         // danach im Hintergrund die Sperrliste holen; ist der Key gesperrt, wieder die Key-Seite zeigen
-        if (LIC.refreshBlocklist) LIC.refreshBlocklist().then(function (r) { if (r && !r.ok) licenseScreen(false); });
+        startBlockWatch();
         return st;
       });
     },
@@ -519,6 +519,24 @@
     pathForFile: function (file) { try { return putVideo(file); } catch (e) { return ''; } },
     onProgress: function (fn) { progressFns.push(fn); return function () { progressFns = progressFns.filter(function (f) { return f !== fn; }); }; }
   };
+  // Sperrliste: beim Öffnen, bei jeder Rückkehr zu TAGGO und alle 2 Minuten (öfter erlaubt GitHub im Browser nicht)
+  var watching = false, lastLook = 0;
+  function lookBlocked() {
+    if (document.hidden || Date.now() - lastLook < 20000) return;
+    lastLook = Date.now();
+    LIC.refreshBlocklist().then(function (r) {
+      if (!r || r.ok) return;
+      return Promise.resolve(window.taggoSichern && window.taggoSichern()).catch(function () {}).then(function () { licenseScreen(false); });
+    });
+  }
+  function startBlockWatch() {
+    if (!LIC.refreshBlocklist) return;
+    lookBlocked();
+    if (watching) return;
+    watching = true;
+    setInterval(lookBlocked, 120000);
+    document.addEventListener('visibilitychange', lookBlocked);
+  }
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
   // ---------------------------------------------------------------- Neue Fassung sofort laden
   // Das iPad hält die Seite sonst bis zu einigen Minuten im Zwischenspeicher. Beim Start wird darum kurz

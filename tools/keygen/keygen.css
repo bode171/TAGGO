@@ -60,10 +60,10 @@ code { background: var(--bg3); padding: 1px 5px; border-radius: 4px; }
 .toast { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); background: #222833; border: 1px solid var(--line); border-radius: 9px; padding: 9px 16px; box-shadow: 0 10px 30px rgba(0,0,0,.4); }
 .badge.gesperrt { background: rgba(255,138,128,.15); color: var(--danger); }
 tr.blocked td { color: var(--muted); text-decoration: line-through; text-decoration-color: rgba(255,138,128,.5); }
-tr.blocked td:last-child, tr.blocked td:nth-child(5) { text-decoration: none; }
+tr.blocked td:last-child, tr.blocked td:nth-child(6) { text-decoration: none; }
 td.acts { text-align: right; }
 td.acts button { padding: 3px 9px; font-size: 12px; margin-left: 4px; }
-td.acts button.warn { color: var(--danger); }
+td.acts button.warn, .tidy button.warn { color: var(--danger); }
 .online { margin-left: auto; margin-right: 14px; }
 .online.pending { color: var(--orange); }
 .online.good { color: var(--green); }
@@ -73,3 +73,11 @@ td.acts button.warn { color: var(--danger); }
 .dlg a { color: var(--orange); }
 footer.row { flex-wrap: wrap; row-gap: 8px; }
 footer .row { flex-wrap: wrap; }
+main { overflow-y: auto; }
+.card.grow { min-height: 300px; }
+.tidy { margin: 10px 0; }
+.tidy button { padding: 5px 12px; font-size: 13px; }
+.chk { width: 34px; }
+.chk input { width: 16px; height: 16px; accent-color: var(--orange); cursor: pointer; display: block; }
+tr.picked td { background: var(--sel); }
+.badge.wait { background: var(--orange); color: #1b0f05; font-weight: 600; }

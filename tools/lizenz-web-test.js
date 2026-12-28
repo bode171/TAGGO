@@ -24,6 +24,23 @@ let n = 0;
 async function t(name, fn) { await fn(); n++; console.log('  ok  ' + name); }
 
 (async () => {
+  await t('Sperrliste: neuer Stand sofort, unveränderter nicht neu, veralteter vom Ausweichweg ignoriert', async () => {
+    const A = 'a'.repeat(40), B = 'b'.repeat(40), id = '0123456789abcdef';
+    let sha = A, refsOk = true, raw = { stand: '2026-01-01', gesperrt: [] };
+    const byShasum = { [A]: { stand: '2026-01-01', gesperrt: [] }, [B]: { stand: '2026-01-02', gesperrt: [id, 'müll'] } };
+    const fake = async (url) => {
+      if (url.includes('info/refs')) return { ok: refsOk, text: async () => `0050${sha} refs/heads/sperrliste\n` };
+      const m = /TAGGO\/([0-9a-f]{40})\//.exec(url);
+      return { ok: true, json: async () => (m ? byShasum[m[1]] : raw) };
+    };
+    const read = L.blocklistReader(fake);
+    assert.deepStrictEqual(await read(), []);
+    assert.strictEqual(await read(), null);
+    sha = B; assert.deepStrictEqual(await read(), [id]);
+    refsOk = false; assert.strictEqual(await read(), null);            // alte Fassung hebt die Sperre nicht auf
+    raw = { stand: '2026-01-03', gesperrt: [] }; assert.deepStrictEqual(await read(), []);   // Entsperren geht
+    assert.strictEqual(await L.blocklistReader(async () => { throw new Error('offline'); })(), null);
+  });
   await t('Web-App liest dieselben Keys wie das Programm', async () => {
     for (const k of [V2, V2_FOREVER]) {
       const w = await W.decodeKey(k), d = L.decodeKey(k);

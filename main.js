@@ -7,7 +7,7 @@ const fs = require('fs');
 const os = require('os');
 const { spawn } = require('child_process');
 const { Readable } = require('stream');
-const { createLicense, SPERR_URL, parseBlocklist } = require('./lizenz');
+const { createLicense, blocklistReader } = require('./lizenz');
 
 // Eigene Protokolle:
 //  rpapp://   liefert die Oberfläche aus (nötig, damit die Programm-Module geladen werden dürfen)
@@ -245,20 +245,18 @@ function loadStartPage(change = false) {
 }
 // Sperrliste aus dem Netz holen (ohne Internet: die zuletzt geholte Liste gilt weiter)
 async function refreshBlocklist() {
-  try {
-    const ctl = new AbortController();
-    const t = setTimeout(() => ctl.abort(), 10000);
-    const res = await fetch(SPERR_URL + '?t=' + Date.now(), { signal: ctl.signal, cache: 'no-store' });
-    clearTimeout(t);
-    if (!res.ok) return;
-    const list = parseBlocklist(await res.json());
-    if (!list) return;
-    const st = lic().applyBlocklist(list);
-    if (!st.ok && win && !win.isDestroyed() && win.webContents.getURL().includes('/index.html')) loadStartPage();
-  } catch (e) { /* kein Internet – egal */ }
+  const list = await readBlocklist();
+  if (!list) return;
+  const st = lic().applyBlocklist(list);
+  if (!st.ok && win && !win.isDestroyed() && win.webContents.getURL().includes('/index.html')) {
+    // offene Änderungen am Projekt noch speichern, dann zur Key-Seite
+    try { await win.webContents.executeJavaScript('window.taggoSichern && window.taggoSichern()'); } catch (e) { /* egal */ }
+    loadStartPage();
+  }
 }
-setTimeout(refreshBlocklist, 3000);
-setInterval(refreshBlocklist, 6 * 3600 * 1000);
+const readBlocklist = blocklistReader();
+// gleich beim Start und dann jede Minute: eine Sperre gilt so auch bei laufendem Programm sofort
+app.whenReady().then(() => { setTimeout(refreshBlocklist, 500); setInterval(refreshBlocklist, 60 * 1000); });
 
 // Läuft das Programm lange (über Mitternacht), regelmäßig nachprüfen
 setInterval(() => {
