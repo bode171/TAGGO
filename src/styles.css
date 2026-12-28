@@ -100,6 +100,14 @@ main { height: calc(100% - 52px); position: relative; }
 .draw-tools .svg-tool { display: inline-flex; align-items: center; justify-content: center; padding: 0; flex: none; }
 .draw-tools .svg-tool svg { width: 24px; height: 24px; display: block; pointer-events: none; }
 .draw-tools .follow-tool { font-size: 20px; }
+/* Werkzeuge zweispaltig, sobald sie untereinander nicht mehr ganz sichtbar wären (sonst fehlen unten Skelett, Rückgängig …) */
+@media (max-height: 1250px) {
+  .stage-wrap .draw-tools { display: grid; grid-template-columns: 1fr 1fr; justify-items: center; align-content: start; width: 84px; flex: none; gap: 3px; overflow-x: hidden; }
+  .draw-tools .sep, .draw-tools .swatches { grid-column: 1 / -1; }
+  .draw-tools .sep { width: 64px; }
+  .draw-tools .swatches { grid-template-columns: repeat(4, 1fr); }
+}
+@media (max-height: 750px) { .stage-wrap .draw-tools { grid-template-columns: repeat(3, 1fr); width: 122px; } }
 .follow-bar { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); z-index: 5; display: flex; align-items: center; flex-wrap: wrap; justify-content: center; gap: 6px;
   max-width: calc(100% - 20px); background: rgba(10,12,16,.86); color: #e8edf3; border: 1px solid #3a4250; border-radius: 8px; padding: 6px 10px; font-size: 13px; box-shadow: 0 6px 20px rgba(0,0,0,.4); }
 .follow-bar .dot { width: 10px; height: 10px; border-radius: 50%; background: #ff3b30; animation: pulse 1s infinite; }
