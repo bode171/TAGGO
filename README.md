@@ -116,7 +116,7 @@ Auch sie startet nur mit einem Key – derselbe Keygen, dieselben Keys, ebenfall
   Nachträglich: Spieler oben in der Leiste anklicken = Nummer, Name, Farbe ändern oder löschen. Ein vorhandenes Kreuz im Bild
   antippen = ab dieser Stelle weiter verfolgen. Laufwege sind auch in Präsentation und Video-Export zu sehen.
 - **Raum A / Raum B (Fläche zwischen Spielern):** Video anhalten, Werkzeug wählen und 3 bis 8 Spieler antippen. TAGGO zeigt die Fläche dazwischen, durchsichtig und leicht schraffiert.
-  **▶ Mitlaufen lassen** (oder Abspielen): die Fläche bewegt sich mit den Spielern. Ecken auf leerem Eis bleiben dort liegen. **📌 Nur hier zeigen** speichert die Fläche als feste Zeichnung. Zwei Räume mit eigener, wählbarer Farbe; beide können gleichzeitig laufen.
+  **▶ Mitlaufen lassen** (oder Abspielen): die Fläche bewegt sich mit den Spielern. Ecken auf leerem Eis bleiben dort liegen. Oben steht für jeden Punkt ein Feld (**Punkt 1 ✕**, **Punkt 2 ✕** …): das ✕ löscht genau diesen Punkt. **📌 Nur hier zeigen** speichert die Fläche als feste Zeichnung. Zwei Räume mit eigener, wählbarer Farbe; beide können gleichzeitig laufen.
 - **Rücksprung-Marker (↩):** Wer beim Taggen zwischendurch einen Clip anschaut, landet mit **R** oder dem grünen Knopf **↩ 25:43** wieder an der Stelle, wo er war.
   TAGGO merkt sich die Stelle automatisch, sobald ein Clip angeklickt wird. Mit 📍 (Umschalt + R) lässt sich der Marker auch selbst setzen.
   Der Marker ist in der Zeitleiste grün zu sehen und bleibt im Projekt gespeichert.

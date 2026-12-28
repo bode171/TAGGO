@@ -780,7 +780,7 @@ function checkParts(p) {
   }
 }
 function placeTracker() {
-  if (!PZ.trk) PZ.trk = new Tracker(video);
+  if (!PZ.trk) PZ.trk = new Tracker(video, true);
   const B = PZ.box;
   PZ.trk.start(true);
   PZ.trk.place('box', { x: B.x + B.w / 2, y: B.y + B.h / 2 }, { w: B.w, h: B.h });
@@ -988,7 +988,8 @@ const F = {
 };
 let trackKey = '';
 const tracksFor = (vid) => (S.project?.tracks || []).filter((t) => t.videoId === vid);
-const followLabel = (t) => t.area ? t.name : (t.num ? '#' + t.num + (t.name ? ' ' + t.name : '') : t.name || 'Spieler');
+const pointNo = (t) => String(t.name || '').replace(/^\D+/, '');
+const followLabel = (t) => t.area ? 'Punkt ' + pointNo(t) + (F.items.some((x) => x.area && x.areaNo !== t.areaNo) ? ` (Raum ${areaLetter(t.areaNo)})` : '') : (t.num ? '#' + t.num + (t.name ? ' ' + t.name : '') : t.name || 'Spieler');
 
 function sizeTrackCanvas() {
   const box = stage.getBoundingClientRect();
@@ -1011,7 +1012,7 @@ function renderTracks(force) {
   const T = video.currentTime || 0;
   const list = S.drawVisible && video.videoWidth ? tracksFor(S.videoId) : [];
   const npts = F.items.reduce((s, t) => s + t.pts.length, 0);
-  const key = `${T.toFixed(3)}|${list.length}|${npts}|${F.pending.length}|${F.ver}|${trackCanvas.width}x${trackCanvas.height}`;
+  const key = `${T.toFixed(3)}|${list.length}|${npts}|${F.pending.length}|${F.ver}|${video.paused ? areaNo() : 0}|${trackCanvas.width}x${trackCanvas.height}`;
   if (!force && key === trackKey) return;
   trackKey = key;
   const dpr = window.devicePixelRatio || 1;
@@ -1020,7 +1021,7 @@ function renderTracks(force) {
   if (!list.length) return;
   tctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   const box = stage.getBoundingClientRect();
-  drawTracks(tctx, list, T, videoRect(video, box.width, box.height), activeIds());
+  drawTracks(tctx, list, T, videoRect(video, box.width, box.height), activeIds(), video.paused ? areaNo() : 0);
 }
 const redrawFollow = () => { F.ver++; F.lastBar = ''; renderTracks(true); renderFollowBar(); };
 
@@ -1079,7 +1080,7 @@ function areaTap(p, box) {
   // Ecke noch einmal angetippt = wieder weg
   const old = mine.find((q) => Math.hypot(q.p.x - p.x, (q.p.y - p.y) * 0.5625) < 0.015);
   if (old) { removePending(old.tr); return; }
-  if (mine.length >= 8) { toast('Mehr als 8 Ecken gehen nicht.'); return; }
+  if (mine.length >= 8) { toast('Mehr als 8 Punkte gehen nicht.'); return; }
   if (!F.pending.length) pushUndo();
   const area = mine.length ? mine[0].tr.area : uid('r');
   let nr = 1; while (mine.some((q) => q.tr.name === areaLetter(n) + nr)) nr++;
@@ -1117,14 +1118,28 @@ const areaColorInput = (n) => {
   i.addEventListener('change', () => setAreaColor(n, i.value));
   return i;
 };
+// Ein Punkt eines Raums in der Leiste: „Punkt 1 ✕“ – die Zahl steht auch im Bild am Punkt
+const pointChip = (t, fn) => el('span', { class: 'ft pt', style: { borderLeftColor: t.color } }, [
+  el('b', { text: 'Punkt ' + pointNo(t) }),
+  el('button', { class: 'btn small', text: '✕', title: `Punkt ${pointNo(t)} löschen`, onclick: (e) => { e.stopPropagation(); fn(); } })
+]);
+const byPoint = (a, b) => pointNo(a.tr || a) - pointNo(b.tr || b);
+const NEED3 = 'Ein Raum braucht mindestens 3 Punkte.';
+// Punkt aus einem gespeicherten Raum löschen
+function removeAreaPoint(t) {
+  if (tracksFor(S.videoId).filter((x) => x.area === t.area).length <= 3) { toast(NEED3 + ' Mit ✕ neben „Weiter“ löschst du den ganzen Raum.', 4500); return; }
+  pushUndo();
+  S.project.tracks = S.project.tracks.filter((x) => x !== t);
+  saveProject(); redrawFollow();
+}
 // Leiste oben im Bild für das Raum-Werkzeug (wenn gerade nichts verfolgt wird)
 function renderAreaBar(bar, n, T) {
   const L = 'Raum ' + areaLetter(n);
   const mine = pendingArea(n);
   if (F.pending.length) {
     const need = 3 - mine.length;
-    bar.append(el('span', { html: `<b>${L}:</b> ${mine.length} ${mine.length === 1 ? 'Ecke' : 'Ecken'}${need > 0 ? ` – noch ${need} antippen` : ' – weitere antippen oder starten'}` }), areaColorInput(n));
-    if (mine.length) bar.append(el('button', { class: 'btn small', text: '↶ Letzte Ecke', title: 'Letzte Ecke wieder wegnehmen', onclick: (e) => { e.stopPropagation(); removePending(mine[mine.length - 1].tr); } }));
+    bar.append(el('span', { html: `<b>${L}:</b> ${mine.length} ${mine.length === 1 ? 'Punkt' : 'Punkte'}${need > 0 ? ` – noch ${need} antippen` : ' – weitere antippen oder starten'}` }), areaColorInput(n));
+    for (const q of [...mine].sort(byPoint)) bar.append(pointChip(q.tr, () => removePending(q.tr)));
     if (mine.length >= 3) bar.append(el('button', { class: 'btn small', text: '📌 Nur hier zeigen', title: 'Als feste Zeichnung an dieser Stelle speichern, ohne mitzulaufen', onclick: (e) => { e.stopPropagation(); areaToDrawing(n); } }));
     if (startable().length) bar.append(el('button', { class: 'btn small primary', text: '▶ Mitlaufen lassen', title: 'Abspielen – die Fläche läuft mit den Spielern mit', onclick: (e) => { e.stopPropagation(); startFollow(); } }));
     return;
@@ -1152,6 +1167,7 @@ function renderAreaBar(bar, n, T) {
         saveProject(); redrawFollow();
       } })
     ]));
+    if (video.paused) for (const x of members().sort(byPoint)) if (trackVisible(x, T)) bar.append(pointChip(x, () => removeAreaPoint(x)));
   }
 }
 // Was kann starten? Ein Raum erst ab 3 Ecken
@@ -1170,7 +1186,7 @@ function startFollow() {
   const T = video.currentTime;
   if (Math.abs(T - F.pendT) <= 0.02) {
     const ok = startable();
-    if (!ok.length) { toast('Ein Raum braucht mindestens 3 Ecken.'); return; }
+    if (!ok.length) { toast(NEED3); return; }
     for (const q of F.pending.filter((x) => !ok.includes(x))) removePending(q.tr);
   }
   if (Math.abs(T - F.pendT) > 0.02) { clearPending(); toast('Das Video wurde verschoben – bitte die Spieler neu antippen.'); return; }
@@ -1310,6 +1326,12 @@ video.addEventListener('play', () => {
 
 // Einen Spieler nicht mehr verfolgen, die anderen laufen weiter
 function stopFollowOne(tr) {
+  const wasLost = F.lost.has(tr.id);
+  if (tr.area) {
+    if (F.items.filter((x) => x.area === tr.area).length <= 3) { toast(NEED3 + ' Tippe den Spieler neu an oder drücke „Fertig“.', 4500); return; }
+    // Punkt gelöscht = ganz weg; war er verloren, bleibt er bis dorthin Teil der Fläche
+    if (!F.lost.has(tr.id)) S.project.tracks = S.project.tracks.filter((x) => x !== tr);
+  }
   F.items = F.items.filter((x) => x !== tr);
   F.tracker.remove(tr.id);
   F.lost.delete(tr.id);
@@ -1317,7 +1339,7 @@ function stopFollowOne(tr) {
   if (tr.pts.length < 3) S.project.tracks = S.project.tracks.filter((x) => x !== tr);
   if (!F.items.length) { finishFollow(); return; }
   redrawFollow();
-  if (video.paused && !F.lost.size) play();
+  if (wasLost && video.paused && !F.lost.size) play();   // nur weiterlaufen, wenn TAGGO selbst angehalten hat
 }
 
 function finishFollow() {
@@ -1373,12 +1395,13 @@ function renderFollowBar() {
     else if (F.items.length > 1) text = 'Liegt ein Kreuz daneben: Spieler hier wählen, dann im Bild antippen';
     else text = `Follow <b>${esc(followLabel(F.items[0]))}</b> – liegt das Kreuz daneben, tippe auf den Spieler`;
     bar.append(el('span', { html: text }));
-    for (const t of F.items) {
+    const order = F.items.some((t) => t.area) ? [...F.items].sort((a, b) => (a.areaNo || 0) - (b.areaNo || 0) || byPoint(a, b)) : F.items;
+    for (const t of order) {
       bar.append(chip(t, {
         cls: (F.lost.has(t.id) ? ' lost' : '') + (F.sel === t.id ? ' sel' : ''),
         title: 'Antippen, dann im Bild auf den Spieler tippen (Korrektur)',
         onclick: (e) => { e.stopPropagation(); F.sel = F.sel === t.id ? null : t.id; if (F.sel) pause(); F.lastBar = ''; renderFollowBar(); },
-        buttons: F.items.length > 1 ? [xBtn('Diesen Spieler nicht mehr verfolgen', () => stopFollowOne(t))] : []
+        buttons: F.items.length > 1 ? [xBtn(t.area ? 'Diesen Punkt löschen' : 'Diesen Spieler nicht mehr verfolgen', () => stopFollowOne(t))] : []
       }));
     }
     bar.append(el('button', { class: 'btn small primary', text: 'Fertig', onclick: (e) => { e.stopPropagation(); finishFollow(); } }));

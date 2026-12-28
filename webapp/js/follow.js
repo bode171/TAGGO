@@ -118,7 +118,8 @@ function drawMarker(ctx, x, y, k, color, name, running, num) {
 
 // Alle Spuren zum Zeitpunkt T zeichnen. rect = Videobild-Bereich in Pixeln.
 // running = Spuren, die gerade verfolgt werden (Set der IDs): immer zeigen, gestrichelter Ring
-export function drawTracks(ctx, tracks, T, rect, running = null) {
+// label = Nummer des Raums (1/2), dessen Punkte beschriftet werden, auch wenn gerade nichts läuft
+export function drawTracks(ctx, tracks, T, rect, running = null, label = 0) {
   const k = rect.h / REF_H;
   const isRunning = (id) => !!running && running.has(id);
   // Räume: Spuren mit gleichem tr.area sind die Ecken einer Fläche, die mit den Spielern mitläuft
@@ -133,11 +134,11 @@ export function drawTracks(ctx, tracks, T, rect, running = null) {
   for (const list of areas.values()) {
     const xy = areaOrder(list, rect.w / rect.h).map((p) => ({ x: rect.x + p.x * rect.w, y: rect.y + p.y * rect.h, tr: p.tr }));
     drawArea(ctx, xy, list[0].tr.color, k, list[0].tr.w || 5);
-    // während des Verfolgens: Ecken beschriften (A1, A2 …), damit man sie in der Leiste wiederfindet
+    // beim Setzen und Verfolgen: Punkte beschriften (1, 2 …), damit man sie in der Leiste wiederfindet
     ctx.save();
     ctx.font = `700 ${Math.max(10, 15 * k)}px "Segoe UI", system-ui, sans-serif`; ctx.textAlign = 'center';
     ctx.lineWidth = Math.max(2, 3 * k); ctx.strokeStyle = 'rgba(0,0,0,0.8)'; ctx.fillStyle = '#fff';
-    for (const q of xy) if (isRunning(q.tr.id)) { ctx.strokeText(q.tr.name, q.x, q.y - 12 * k); ctx.fillText(q.tr.name, q.x, q.y - 12 * k); }
+    for (const q of xy) if (isRunning(q.tr.id) || (label && q.tr.areaNo === label)) { const n = String(q.tr.name).replace(/^\D+/, ''); ctx.strokeText(n, q.x, q.y - 12 * k); ctx.fillText(n, q.x, q.y - 12 * k); }
     ctx.restore();
   }
   for (const tr of tracks || []) {
@@ -208,6 +209,7 @@ export function trimTrack(tr, T) {
 // Mehrere Spieler werden im selben Durchlauf verfolgt.
 const WW = 640;
 const CB = 12;          // Farbstufen je Kanal für das Farb-Gedächtnis
+const HIDE_MAX = 45;    // so viele Bilder darf ein Spieler hinter einem anderen verschwinden
 const LOST_AFTER = 12;  // so viele Bilder wird ein verdeckter Spieler noch gesucht, bevor er als verloren gilt
 
 // Farbhäufigkeiten weich verteilen (Nachbarfarben zählen mit)
@@ -226,11 +228,15 @@ function softHist(h, n) {
 }
 
 export class Tracker {
-  constructor(video) {
+  // solo = jedes Ziel für sich (Kopf und Handschuhe eines Torwarts liegen dicht beieinander und verdecken sich nicht)
+  constructor(video, solo = false) {
     this.video = video;
+    this.solo = solo;
     this.cs = document.createElement('canvas');
     this.gs = this.cs.getContext('2d', { willReadFrequently: true });
     this.targets = new Map();
+    this.rivals = [];   // nicht markierte, gleichfarbige Spieler in der Nähe (gegen Verwechslung beim Kreuzen)
+    this.n = 0;
   }
 
   _dims() {
@@ -346,6 +352,7 @@ export class Tracker {
   start(camOn) {
     this._dims();
     this.targets.clear();
+    this.rivals = []; this.n = 0;
     this.camOn = !!camOn;
     this.acc = { cx: 0, cy: 0 };   // Kamerabewegung seit Start des Durchlaufs
     this.fr = this._frame();
@@ -386,6 +393,9 @@ export class Tracker {
     }
     if (!(old && keepTemplate)) { this._learn(g, fr); g.ice = ice && this._plain(g, fr); }
     g.vx = 0; g.vy = 0;
+    g.ux = 0; g.uy = 0;    // ruhigere Geschwindigkeit: wohin fährt er, wenn er verdeckt ist
+    g.hid = 0;
+    this.rivals = this.rivals.filter((q) => q.of !== id && !this._near(q, g, 0.7));
     g.avg = null;
     g.lostCount = 0;
     g.miss = 0;
@@ -520,7 +530,7 @@ export class Tracker {
     return n > 0 ? (S[e * w + b] - S[c * w + b] - S[e * w + a] + S[c * w + a]) / n : 0;
   }
 
-  remove(id) { this.targets.delete(id); }
+  remove(id) { this.targets.delete(id); this.rivals = this.rivals.filter((q) => q.of !== id); }
   has(id) { return this.targets.has(id); }
   // Position eines Spielers jetzt (0..1)
   pos(id) { const g = this.targets.get(id); return g ? { x: g.x / this.W, y: g.y / this.H } : null; }
@@ -570,6 +580,18 @@ export class Tracker {
     }
     this.prev = f;
     const out = {};
+    // Wer weiter unten im Bild steht, ist näher an der Kamera und verdeckt den anderen: von vorne nach hinten suchen
+    this.n++;
+    const run = list.filter((g) => !g.ice && !(skip && skip.has(g.id)));
+    const all = [...run, ...this.rivals.filter((q) => run.some((g) => g.id === q.of))].sort((a, b) => b.y - a.y);
+    for (const g of all) { g.ex = g.x + camDx + (g.hid ? g.ux : g.vx) * gap; g.ey = g.y + camDy + (g.hid ? g.uy : g.vy) * gap; }   // hier wird jeder erwartet
+    const done = [];
+    for (const g of all) {
+      const o = this.solo ? this._track(g, fr, camDx, camDy, gap) : this._track(g, fr, camDx, camDy, gap, done, all);
+      if (!g.of) out[g.id] = o; else g.gone = o.lost || g.miss > 6;
+      if (!g.gone && !g.miss) done.push(g);
+    }
+    if (!this.solo) this._rivals(run, fr);
     for (const g of list) {
       if (skip && skip.has(g.id)) {
         // nicht suchen, nur mit der Kamera mitschieben
@@ -579,17 +601,74 @@ export class Tracker {
       if (g.ice) {
         g.x += camDx; g.y += camDy;   // darf auch aus dem Bild wandern und wiederkommen
         out[g.id] = { x: g.x / W, y: g.y / H, cx: g.base.cx + this.acc.cx, cy: g.base.cy + this.acc.cy, score: 0, miss: 0, lost: false };
-        continue;
       }
-      out[g.id] = this._track(g, fr, camDx, camDy, gap);
     }
     return out;
   }
 
+  // Stehen a und b näher als f Spielergrößen beieinander?
+  _near(a, b, f) { return Math.hypot((a.x - b.x) / ((a.pw + b.pw) / 2), (a.y - b.y) / ((a.ph + b.ph) / 2)) < f; }
+
+  // Gleichfarbige Spieler in der Nähe finden und mitverfolgen
+  _rivals(run, fr) {
+    const keep = [];
+    for (const q of this.rivals) {
+      const own = this.targets.get(q.of);
+      if (q.gone || !own || !run.includes(own) || !this._near(q, own, 4)) continue;
+      // sitzt auf einem markierten oder schon bekannten Spieler: überflüssig
+      if ([...run, ...keep].some((g) => !g.hid && this._near(q, g, 0.45))) continue;
+      keep.push(q);
+    }
+    this.rivals = keep;
+    for (let i = 0; i < run.length; i++) {
+      const g = run[i];
+      if ((this.n + i) % 4 || !g.useColor || g.miss || this.rivals.filter((q) => q.of === g.id).length >= 3) continue;
+      const RX = g.pw * 2.4, RY = g.ph * 1.6;
+      this._likMap(g, fr, g.x, g.y, Math.max(RX, RY) + g.pw);
+      let best = 0, bx = 0, by = 0;
+      for (let y = g.y - RY; y <= g.y + RY; y += 3) for (let x = g.x - RX; x <= g.x + RX; x += 3) {
+        const c = this._color(g, x, y);
+        if (c <= best || c < g.c0 * 0.65) continue;
+        const at = { x, y, pw: g.pw, ph: g.ph };
+        if (x < 0 || y < 0 || x >= this.W || y >= this.H || run.some((q) => this._near(at, q, 0.85)) || this.rivals.some((q) => this._near(at, q, 0.85))) continue;
+        if (Math.min(this._color(g, x - g.pw * 1.05, y), this._color(g, x + g.pw * 1.05, y)) / c > 0.6) continue;   // Bande
+        best = c; bx = x; by = y;
+      }
+      if (!best || this._simil(g, fr, bx, by) < 0.85) continue;
+      const q = { id: '', of: g.id, pw: g.pw, ph: g.ph, x: bx, y: by, wt: g.wt, F: g.F, B: g.B.slice(), lik: g.lik.slice(), c0: g.c0, useColor: true, sideMax: g.sideMax,
+        vx: 0, vy: 0, ux: 0, uy: 0, hid: 0, avg: null, lostCount: 0, miss: 0, base: { cx: 0, cy: 0 } };
+      q.tpl = this._patch(q, fr, bx, by);
+      q.hist = this._hist(q, fr, bx, by);
+      this.rivals.push(q);
+    }
+  }
+
   // 2) Einen Spieler suchen: Vorhersage = alte Position + Kamera + eigene Bewegung
-  _track(g, fr, camDx, camDy, gap) {
+  // front = Spieler, die weiter vorne stehen und in diesem Bild schon gefunden sind: dort kann er nicht sein
+  _track(g, fr, camDx, camDy, gap, front = [], all = []) {
     const W = this.W, H = this.H;
-    const px = g.x + camDx + g.vx * gap, py = g.y + camDy + g.vy * gap;
+    const px = g.x + camDx + (g.hid ? g.ux : g.vx) * gap, py = g.y + camDy + (g.hid ? g.uy : g.vy) * gap;
+    const fr2 = front.filter((o) => Math.abs(o.x - px) < 3 * g.pw && Math.abs(o.y - py) < 2.5 * g.ph);
+    const taken = (x, y) => {
+      let m = 0;
+      for (const o of fr2) m = Math.max(m, 1 - Math.hypot((x - o.x) / (0.62 * o.pw), (y - o.y) / (0.62 * o.ph)));
+      return m > 0 ? 6 + m * 40 : 0;
+    };
+    // Andere, die in diesem Bild noch nicht gesucht wurden: nicht auf deren erwarteten Platz springen
+    const oth = all.filter((o) => o !== g && !front.includes(o) && (!o.miss || o.hid) && Math.abs(o.ex - px) < 3 * g.pw && Math.abs(o.ey - py) < 2.5 * g.ph)
+      .map((o) => ({ x: o.ex, y: o.ey, pw: o.pw, ph: o.ph }));
+    const theirs = (x, y) => {
+      let m = 0;
+      for (const o of oth) {
+        const d = Math.hypot((x - o.x) / o.pw, (y - o.y) / o.ph), own = Math.hypot((x - px) / g.pw, (y - py) / g.ph);
+        if (d < 0.6 && d < own) m = Math.max(m, g.miss ? 30 : 12);
+      }
+      return m;
+    };
+    const near = [...fr2, ...oth];
+    const crowd = near.length && (g.hid || near.some((o) => this._near({ x: px, y: py, pw: g.pw, ph: g.ph }, o, 1.3)));
+    // Im Gedränge zählt die Fahrtrichtung mehr: ein sichtbarer Spieler macht keine plötzlichen Sprünge
+    const way = (d) => !crowd ? d * 0.05 : g.hid ? d * 0.25 + Math.max(0, d - 8 - 3 * g.hid) * 1.5 : d * 0.25 + d * d * 0.08 / gap;
     let R = Math.max(14, Math.round(Math.max(g.pw, g.ph) * 0.7), Math.round(6 + 5 * gap));
     R = Math.min(90, R + Math.min(30, g.miss * 3));   // verdeckt: Suchbereich wächst langsam
     const col = g.useColor, c0 = g.c0 || 1;
@@ -606,7 +685,7 @@ export class Tracker {
     };
     let best = 999, bx = px, by = py;
     for (let dy = -R; dy <= R; dy += 2) for (let dx = -R; dx <= R; dx += 2) {
-      const e = pen(px + dx, py + dy) + Math.hypot(dx, dy) * 0.05;
+      const e = pen(px + dx, py + dy) + way(Math.hypot(dx, dy)) + taken(px + dx, py + dy) + theirs(px + dx, py + dy);
       if (e >= best || e > 28) continue;               // kann nicht mehr besser werden
       const s = this._score(g, fr, px + dx, py + dy, 2) + e;
       if (s < best) { best = s; bx = px + dx; by = py + dy; }
@@ -616,7 +695,7 @@ export class Tracker {
     let bestP = 9999;
     for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
       const s = this._score(g, fr, cx0 + dx, cy0 + dy, 1);
-      const sp = s + pen(cx0 + dx, cy0 + dy) + Math.hypot(cx0 + dx - px, cy0 + dy - py) * 0.05;
+      const sp = s + pen(cx0 + dx, cy0 + dy) + way(Math.hypot(cx0 + dx - px, cy0 + dy - py)) + taken(cx0 + dx, cy0 + dy) + theirs(cx0 + dx, cy0 + dy);
       if (sp < bestP) { bestP = sp; best = s; bx = cx0 + dx; by = cy0 + dy; }
     }
     bx = Math.max(0, Math.min(W - 1, bx)); by = Math.max(0, Math.min(H - 1, by));
@@ -625,13 +704,16 @@ export class Tracker {
     const fit = col ? this._color(g, bx, by) / c0 : 1;
     const sim = col ? this._simil(g, fr, bx, by) : 1;
     const side = col ? sideAt(bx, by, this._color(g, bx, by)) : 0;
-    const bad = best > Math.max(45, g.avg * 3) || (conf > 0.4 && fit < (g.miss ? 0.5 : 0.35)) || sim < (g.miss ? 0.82 : 0.74) || (conf > 0.4 && side > g.sideMax);
+    const bad = best > Math.max(45, g.avg * 3) || (conf > 0.4 && fit < (g.miss ? 0.5 : 0.35)) || sim < (g.miss ? 0.82 : 0.74) || (conf > 0.4 && side > g.sideMax) || taken(bx, by) > 0 || (g.miss > 0 && theirs(bx, by) > 0);
     if (!bad) {
       const ox = g.x + camDx, oy = g.y + camDy;
       if (g.miss) { g.vx = 0; g.vy = 0; } else {
         g.vx = g.vx * 0.5 + (bx - ox) / gap * 0.5;
         g.vy = g.vy * 0.5 + (by - oy) / gap * 0.5;
+        g.ux = g.ux * 0.88 + (bx - ox) / gap * 0.12;
+        g.uy = g.uy * 0.88 + (by - oy) / gap * 0.12;
       }
+      g.hid = 0;
       g.x = bx; g.y = by;
       g.lostCount = 0; g.miss = 0;
       if (col) this._learnAround(g, fr);
@@ -644,11 +726,14 @@ export class Tracker {
     } else {
       // unsicher (verdeckt, aus dem Bild): mit der Vorhersage weiter und weiter suchen
       g.miss++;
-      g.lostCount += Math.max(1, Math.min(4, Math.round(gap)));
+      const cover = fr2.find((o) => this._near({ x: px, y: py, pw: g.pw, ph: g.ph }, o, g.hid ? 1.1 : 0.8));
+      if (cover && g.hid < HIDE_MAX) g.hid += gap;       // verdeckt von einem Spieler davor: nicht als verloren zählen
+      else g.lostCount += Math.max(1, Math.min(4, Math.round(gap)));
       const ex = g.pw * 0.5, ey = g.ph * 0.4;
       if (px < ex || py < ey || px >= W - ex || py >= H - ey) g.lostCount += 3;   // am Bildrand: aus dem Bild gefahren
       g.x = Math.max(0, Math.min(W - 1, px)); g.y = Math.max(0, Math.min(H - 1, py));
       g.vx *= 0.8; g.vy *= 0.8;
+      if (g.hid) { g.ux *= 0.97; g.uy *= 0.97; }
     }
     // miss = so viele Schritte ist die Position schon nur geschätzt
     return { x: g.x / W, y: g.y / H, cx: g.base.cx + this.acc.cx, cy: g.base.cy + this.acc.cy, score: best, fit, sim, side, miss: g.miss, lost: g.lostCount >= LOST_AFTER };

@@ -108,6 +108,8 @@ main { height: calc(100% - 52px); position: relative; }
 .follow-bar .ft { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 8px; border-radius: 6px; background: #1b2029; border-left: 4px solid var(--orange); }
 .follow-dlg .row { display: flex; align-items: center; gap: 8px; margin: 10px 0; flex-wrap: wrap; }
 .follow-bar .ft { cursor: pointer; }
+.follow-bar .ft.pt { cursor: default; font-size: 13px; }
+.follow-bar .ft.pt .btn { padding: 1px 6px; font-size: 12px; }
 .follow-bar .ft .fdot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; box-shadow: 0 0 0 1px rgba(0,0,0,.5); }
 .follow-bar .ft.sel { outline: 2px solid #fff; outline-offset: 1px; }
 .follow-bar .ft.lost { background: #4a1f22; }
