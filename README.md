@@ -93,7 +93,7 @@ Auch sie startet nur mit einem Key – derselbe Keygen, dieselben Keys, ebenfall
   Jeder Klick erzeugt einen Clip (Sekunden davor/danach sind pro Button einstellbar).
   **Dauer-Buttons** (⏱): erster Klick = Start, zweiter Klick = Ende.
 - **Zusätze** (Spieler, Bewertung, Drittel) gehören immer zum markierten Clip.
-- **Zeichnen:** links ein Werkzeug wählen (Pfeil, Linie, Kreis, Spotlight-Kegel, Text …). Das Video hält dabei automatisch an.
+- **Zeichnen:** links ein Werkzeug wählen (Pfeil, Linie, Kreis, Highlight, Text …). Das Video hält dabei automatisch an.
   Die Zeichnung wird an dieser Stelle gespeichert. Beim Abspielen hält das Video dort an (✋, Dauer einstellbar).
   📷 speichert das Standbild mit Zeichnung als PNG.
 - **Clips:** Liste rechts, mit Filtern nach Tag, Zusatz, Video und Favorit. **Playlist** spielt die gefilterten Clips nacheinander ab.
@@ -102,7 +102,7 @@ Auch sie startet nur mit einem Key – derselbe Keygen, dieselben Keys, ebenfall
   Optional wird der **Clip-Titel** (Tag + Zusätze) oben links eingeblendet.
 - **Textfelder:** Werkzeug **T** wählen und ins Video klicken. Text eingeben (Umschalt + Enter = neue Zeile), Größe und Stil wählen (dunkler, heller oder farbiger Kasten, nur Schrift).
   Auf ein vorhandenes Textfeld klicken (oder mit ⬚ doppelklicken) = bearbeiten oder löschen.
-- **Elemente bearbeiten:** Jedes Element (Pfeil, Linie, Kreis, Rechteck, Kegel, Textfeld) mit der Maus anfassen und ziehen = verschieben.
+- **Elemente bearbeiten:** Jedes Element (Pfeil, Linie, Kreis, Rechteck, Highlight, Textfeld) mit der Maus anfassen und ziehen = verschieben.
   Angetippt zeigt es weiße **Ecken zum Ziehen** (Pfeil/Linie: die Enden) und eine Leiste mit **🗑 Entfernen** und **↔ Mittig**.
   Bei Textfeldern bestimmen die Ecken die Breite – der Text bricht an Wortgrenzen um, zu lange Wörter werden nach Silben getrennt;
   dazu **A− / A+** (Schriftgröße), **≡ Text zentriert** und **✎ Text ändern**.
