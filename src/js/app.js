@@ -1,8 +1,8 @@
 // TAGGO – Hauptlogik der Oberfläche
 import { $, $$, uid, esc, fmtTime, fmtDur, debounce, clamp, el, textOn, PALETTE, keyLabel, deepClone } from './util.js';
 import { defaultPanels, goaliePanel } from './defaults.js';
-import { loadPose, poseReady, detectPose, drawPose, addTrail, poseToShapes, resetPose, detectInBox, poseBox, smoothPose, goalieParts } from './pose.js';
-import { Drawer, drawShapes, videoRect } from './draw.js';
+import { loadPose, poseReady, detectPose, drawPose, addTrail, poseToShapes, resetPose, detectInBox, poseBox, smoothPose, goalieParts, plausible } from './pose.js';
+import { Drawer, drawShapes, videoRect, FOLLOW_TOOLS, areaOrder } from './draw.js';
 import { Tracker, drawTracks, trackVisible, trackAt, hitTrack, trimTrack, trackEnd } from './follow.js';
 import { Timeline } from './timeline.js';
 import { initCompare } from './compare.js';
@@ -655,7 +655,9 @@ PALETTE.slice(0, 8).forEach((c, i) => {
 });
 $$('#drawTools [data-tool]').forEach((b) => b.addEventListener('click', () => setTool(b.dataset.tool)));
 function setTool(t) {
-  if (t !== 'follow') finishFollow();
+  // ▶︎ mit gewählten Spielern oder Raum-Ecken: loslaufen statt verwerfen
+  if (t === 'none' && !F.running && F.pending.length) { startFollow(); return; }
+  if (!FOLLOW_TOOLS.includes(t)) finishFollow();
   $$('#drawTools [data-tool]').forEach((x) => x.classList.toggle('active', x.dataset.tool === t));
   drawer.setTool(t);
   renderFollowBar();
@@ -670,7 +672,7 @@ const pctx = poseCanvas.getContext('2d');
 // Skelett. Torwart markieren: Rahmen ziehen, dann (freiwillig) Kopf, Fanghand, Stockhand antippen.
 // Rahmen und Teile werden mit der Follow-Verfolgung festgehalten; das Skelett wird nur im Rahmen gesucht.
 const PZ = { on: false, lastT: -1, retry: 0, retryT: -1, poses: [], trails: new Map(), opts: { goalie: true, gloves: true, shoulders: true, trails: false }, key: '',
-  mark: null, box: null, parts: {}, lost: new Set(), trk: null, trkT: -1, drag: null, prev: null, miss: 0, ateClick: false };
+  off: false, mark: null, box: null, parts: {}, lost: new Set(), trk: null, trkT: -1, drag: null, prev: null, miss: 0, ateClick: false };
 const PART_STEPS = [['head', 'Kopf (Helm)'], ['gL', 'Fanghand'], ['gR', 'Stockhand']];
 function renderPoseBar() {
   const bar = $('#poseBar');
@@ -689,9 +691,10 @@ function renderPoseBar() {
     return;
   }
   bar.append(
-    el('span', { class: 'small', text: PZ.box ? (PZ.poses.length ? '🦴 Torwart markiert' : '🦴 Torwart markiert – Skelett gerade unsicher') : (PZ.poses.length ? '🦴 Skelett' : '🦴 Keine Person erkannt') }),
-    el('button', { class: 'btn small' + (PZ.box ? '' : ' primary'), text: PZ.box ? '▭ Neu markieren' : '▭ Torwart markieren', title: 'Rahmen um den Torwart ziehen, dann Kopf und Handschuhe antippen – TAGGO verfolgt ihn und sucht das Skelett nur dort', onclick: () => { video.pause(); PZ.mark = 'box'; renderPoseBar(); } }),
-    PZ.box ? el('button', { class: 'btn small ghost', text: '✕ Markierung', title: 'Markierung entfernen', onclick: () => { clearPoseMark(); renderPoseBar(); poseTick(true); } }) : '',
+    el('span', { class: 'small', text: PZ.box ? (PZ.poses.length ? '🦴 Person ausgewählt' : '🦴 Person ausgewählt – Skelett gerade unsicher')
+      : PZ.poses.length ? '🦴 Automatisch erkannt – andere Person einfach antippen' : '🦴 Person antippen oder Rahmen um sie ziehen' }),
+    PZ.box || PZ.poses.length ? el('button', { class: 'btn small primary', text: '✕ Abwählen', title: 'Diese Person abwählen', onclick: () => deselectPose() }) : '',
+    el('button', { class: 'btn small', text: '▭ Torwart markieren', title: 'Rahmen um den Torwart ziehen, dann Kopf und Handschuhe antippen – TAGGO verfolgt ihn und sucht das Skelett nur dort', onclick: () => { video.pause(); PZ.mark = 'box'; renderPoseBar(); } }),
     opt('goalie', '🥅 Torwart', 'Kopf, Schultern, Handschuhe und Schienen als Formen zeigen'),
     opt('gloves', 'Handschuhe', 'Linie zwischen den Handschuhen – grün = gerade, gelb = etwas schief, rot = schief'),
     opt('shoulders', 'Schultern', 'Linie zwischen den Schultern – grün = gerade'),
@@ -699,6 +702,38 @@ function renderPoseBar() {
     el('button', { class: 'btn small', text: '📌 Als Zeichnung', title: 'Das Skelett an dieser Stelle als Zeichnung speichern (wird mit dem Clip gezeigt und exportiert)', onclick: poseToDrawing }),
     el('button', { class: 'btn small ghost', text: '✕', title: 'Skelett ausschalten', onclick: () => togglePose(false) })
   );
+}
+// Abwählen: nichts mehr zeigen, bis jemand angetippt wird (auch die automatische Erkennung bleibt dann aus)
+function deselectPose() { clearPoseMark(); PZ.trails.clear(); PZ.off = true; PZ.lastT = -1; renderPoseBar(); poseTick(true); }
+// Person an der angetippten Stelle suchen: mehrere Größen probieren, die sicherste Erkennung zählt
+function findPersonAt(p) {
+  const va = (video.videoHeight || 9) / (video.videoWidth || 16);
+  let best = null, bs = 0.45;
+  for (const h of [0.13, 0.2, 0.3, 0.45, 0.65, 0.9]) {
+    const w = h * 0.9 * va;
+    let r = null;
+    try { r = detectInBox(video, { x: p.x - w / 2, y: p.y - h * 0.45, w, h }, { pad: 0.4, mask: false, minH: 0.5, debug: true }); } catch (e) { r = null; }
+    if (!r || !r.best || r.bs <= bs) continue;
+    const b = poseBox(r.best);
+    if (!b || p.x < b.x - b.w * 0.15 || p.x > b.x + b.w * 1.15 || p.y < b.y - b.h * 0.15 || p.y > b.y + b.h * 1.1) continue;
+    bs = r.bs; best = b;
+  }
+  return best && { x: best.x - best.w * 0.15, y: best.y - best.h * 0.12, w: best.w * 1.3, h: best.h * 1.24 };
+}
+function selectPoseBox(B, step) {
+  PZ.off = false; PZ.box = B; PZ.parts = {}; PZ.prev = null; PZ.poses = []; PZ.miss = 0; PZ.trails.clear();
+  placeTracker();
+  PZ.mark = step || null; PZ.lastT = -1; PZ.key = '';
+  renderPoseBar(); poseTick(true); renderPoseBar();
+}
+// Antippen: die gezeigte Person = abwählen, sonst die Person an dieser Stelle auswählen
+function tapPose(p) {
+  const inB = (b, m) => b && p.x > b.x - m && p.x < b.x + b.w + m && p.y > b.y - m && p.y < b.y + b.h + m;
+  const shown = PZ.box || (PZ.poses[0] && poseBox(PZ.poses[0]));
+  if (inB(shown, 0)) { deselectPose(); return; }
+  const B = findPersonAt(p);
+  if (B) selectPoseBox(B);
+  else toast('Hier erkenne ich niemanden sicher – zieh mit gedrückter Maus einen Rahmen um die Person.', 4000);
 }
 function clearPoseMark() { PZ.mark = null; PZ.box = null; PZ.parts = {}; PZ.lost.clear(); PZ.trk = null; PZ.prev = null; PZ.poses = []; PZ.key = ''; resetPose(); }
 function nextPart() {
@@ -818,8 +853,10 @@ function poseTick(force) {
       } else if (++PZ.miss > 3 || !cont) { PZ.poses = []; PZ.prev = null; }
       // nicht gleich nach dem Markieren korrigieren (da hat die Person gerade selbst getippt)
       if (cont) checkParts(p);
-    } else {
-      try { PZ.poses = detectPose(video); } catch (e) { PZ.poses = []; }
+    } else if (PZ.off) PZ.poses = [];
+    else {
+      // automatisch nur zeigen, was sicher eine Person ist (keine einzelnen Beine auf dem Eis)
+      try { PZ.poses = detectPose(video).filter((p) => plausible(p) && (poseBox(p) || { h: 0 }).h > 0.12); } catch (e) { PZ.poses = []; }
       // direkt nach dem Springen ist das Bild manchmal noch nicht fertig – dann noch ein paar Mal versuchen
       if (!PZ.poses.length && video.paused && (PZ.retry = (PZ.retryT === t ? PZ.retry + 1 : 1)) < 6) { PZ.retryT = t; PZ.lastT = -1; }
     }
@@ -857,7 +894,8 @@ async function togglePose(on) {
       return;
     }
   }
-  PZ.trails.clear(); clearPoseMark(); PZ.lastT = -1;
+  PZ.trails.clear(); clearPoseMark(); PZ.off = false; PZ.lastT = -1;
+  if (PZ.on && drawer.tool !== 'none') setTool('none');   // sonst landen die Klicks beim Zeichnen
   if (!PZ.on) { pctx.setTransform(1, 0, 0, 1, 0, 0); pctx.clearRect(0, 0, poseCanvas.width, poseCanvas.height); }
   renderPoseBar();
   poseTick(true);
@@ -874,17 +912,24 @@ function poseToDrawing() {
   toast('Skelett als Zeichnung gespeichert – mit „Bei Zeichnungen anhalten“ hält das Video hier an.', 5000);
 }
 $('#drawPose').addEventListener('click', () => togglePose(!PZ.on));
+// Beim Anhalten das Standbild noch einmal genau auswerten (ohne die Glättung vom Abspielen)
+// anderes Video: Auswahl gehört nicht mehr dazu
+video.addEventListener('loadstart', () => { clearPoseMark(); PZ.off = false; PZ.trails.clear(); PZ.lastT = -1; renderPoseBar(); });
+video.addEventListener('pause', () => { if (PZ.on && PZ.box) { PZ.prev = null; PZ.lastT = -1; } });
 // Markieren: Rahmen ziehen bzw. Kopf/Handschuhe antippen (geht vor allen anderen Klicks ins Video)
 const stagePos = (e) => {
   const box = stage.getBoundingClientRect(), r = videoRect(video, box.width, box.height);
   return { x: Math.max(0, Math.min(1, (e.clientX - box.left - r.x) / r.w)), y: Math.max(0, Math.min(1, (e.clientY - box.top - r.y) / r.h)) };
 };
 stage.addEventListener('pointerdown', (e) => {
-  if (!PZ.on || !PZ.mark || e.target.closest('button, .pose-bar')) return;
+  if (!PZ.on || e.button !== 0 || !poseReady() || e.target.closest('button, .follow-bar, .draw-selbar')) return;
+  const marking = PZ.mark;
+  if (!marking && drawer.tool !== 'none') return;   // gerade wird gezeichnet
+  if (!video.paused) video.pause();
   e.preventDefault(); e.stopPropagation();
   PZ.ateClick = true;
   const p = stagePos(e);
-  if (PZ.mark !== 'box') { PZ.parts[PZ.mark] = p; placeTracker(); nextPart(); return; }
+  if (marking && marking !== 'box') { PZ.parts[PZ.mark] = p; placeTracker(); nextPart(); return; }
   PZ.drag = { x0: p.x, y0: p.y, x1: p.x, y1: p.y };
   stage.setPointerCapture(e.pointerId);
   const move = (ev) => { const q = stagePos(ev); PZ.drag.x1 = q.x; PZ.drag.y1 = q.y; PZ.key = ''; poseTick(); };
@@ -893,14 +938,15 @@ stage.addEventListener('pointerdown', (e) => {
     const d = PZ.drag; PZ.drag = null;
     let B = { x: Math.min(d.x0, d.x1), y: Math.min(d.y0, d.y1), w: Math.abs(d.x1 - d.x0), h: Math.abs(d.y1 - d.y0) };
     if (B.w < 0.02 || B.h < 0.03) {
-      // nur geklickt: Rahmen in typischer Torwart-Größe um die Stelle
+      // nur angetippt
+      if (!marking) { PZ.key = ''; tapPose({ x: d.x0, y: d.y0 }); return; }
+      const f = findPersonAt({ x: d.x0, y: d.y0 });
+      if (f) { selectPoseBox(f, 'head'); return; }
+      // niemand erkannt: Rahmen in typischer Torwart-Größe um die Stelle
       const h = 0.35, w = h * 0.9 * (video.videoHeight || 9) / (video.videoWidth || 16);
       B = { x: d.x0 - w / 2, y: d.y0 - h / 2, w, h };
     }
-    PZ.box = B; PZ.parts = {}; PZ.prev = null; PZ.poses = [];
-    placeTracker();
-    PZ.mark = 'head'; PZ.lastT = -1; PZ.key = '';
-    renderPoseBar(); poseTick(true);
+    selectPoseBox(B, marking ? 'head' : null);
   };
   stage.addEventListener('pointermove', move); stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel', up);
 }, true);
@@ -942,7 +988,7 @@ const F = {
 };
 let trackKey = '';
 const tracksFor = (vid) => (S.project?.tracks || []).filter((t) => t.videoId === vid);
-const followLabel = (t) => (t.num ? '#' + t.num + (t.name ? ' ' + t.name : '') : t.name || 'Spieler');
+const followLabel = (t) => t.area ? t.name : (t.num ? '#' + t.num + (t.name ? ' ' + t.name : '') : t.name || 'Spieler');
 
 function sizeTrackCanvas() {
   const box = stage.getBoundingClientRect();
@@ -988,6 +1034,7 @@ function suggestColor() {
 async function followTap(p, box) {
   if (!currentVideo() || !video.videoWidth) return;
   if (F.running) { correctFollow(p, box); return; }
+  if (areaNo()) { areaTap(p, box); return; }
   pause();
   const T = video.currentTime;
   if (F.pending.length && Math.abs(T - F.pendT) > 0.02) clearPending();
@@ -1016,6 +1063,100 @@ async function followTap(p, box) {
   else toast('Weiteren Spieler im Bild antippen – oder „Verfolgen starten“.', 3500);
 }
 
+// ---- Raum: 3 oder mehr Ecken antippen, die Fläche dazwischen wird gezeigt. Ecken auf Spielern laufen beim Abspielen mit,
+// Ecken auf leerem Eis bleiben dort liegen. Zwei Räume (A, B) mit eigener Farbe.
+const AREA_DEF = ['#ff7a1a', '#00d2ff'];
+const areaNo = () => drawer.tool === 'area1' ? 1 : drawer.tool === 'area2' ? 2 : 0;
+const areaLetter = (n) => (n === 2 ? 'B' : 'A');
+const areaColor = (n) => (S.settings.areaColors || [])[n - 1] || AREA_DEF[n - 1];
+function paintAreaTools() { for (const n of [1, 2]) document.documentElement.style.setProperty('--area' + n, areaColor(n)); }
+const pendingArea = (n) => F.pending.filter((q) => q.tr.areaNo === n);
+function areaTap(p, box) {
+  pause();
+  const T = video.currentTime, n = areaNo();
+  if (F.pending.length && Math.abs(T - F.pendT) > 0.02) clearPending();
+  const mine = pendingArea(n);
+  // Ecke noch einmal angetippt = wieder weg
+  const old = mine.find((q) => Math.hypot(q.p.x - p.x, (q.p.y - p.y) * 0.5625) < 0.015);
+  if (old) { removePending(old.tr); return; }
+  if (mine.length >= 8) { toast('Mehr als 8 Ecken gehen nicht.'); return; }
+  if (!F.pending.length) pushUndo();
+  const area = mine.length ? mine[0].tr.area : uid('r');
+  let nr = 1; while (mine.some((q) => q.tr.name === areaLetter(n) + nr)) nr++;
+  const tr = { id: uid('f'), videoId: S.videoId, area, areaNo: n, name: areaLetter(n) + nr, num: '', color: areaColor(n), style: 'tail', cam: true, w: drawer.width, pts: [{ t: T, x: p.x, y: p.y, cx: 0, cy: 0 }] };
+  S.project.tracks.push(tr);
+  F.pending.push({ tr, p, box, cont: false });
+  F.pendT = T;
+  redrawFollow();
+}
+// Gewählte Ecken als feste Zeichnung an dieser Stelle speichern (läuft nicht mit)
+function areaToDrawing(n) {
+  const list = pendingArea(n);
+  if (list.length < 3) return;
+  const pts = areaOrder(list.map((q) => ({ x: q.p.x, y: q.p.y })), video.videoWidth / video.videoHeight);
+  for (const q of list) removePending(q.tr);
+  drawer.onBegin();
+  S.currentAnn.shapes.push({ type: 'area', pts, color: areaColor(n), w: drawer.width, dash: drawer.dash });
+  drawer.setShapes(S.currentAnn.shapes, true);
+  drawer.onChange();
+  toast('Raum als feste Zeichnung gespeichert. Ecken kannst du mit ⬚ antippen und ziehen.', 4500);
+}
+function setAreaColor(n, c) {
+  const list = S.settings.areaColors = [areaColor(1), areaColor(2)];
+  list[n - 1] = c;
+  saveSettings(); paintAreaTools();
+  const T = video.currentTime;
+  const act = activeIds();
+  let changed = false;
+  for (const t of tracksFor(S.videoId)) if (t.areaNo === n && (act.has(t.id) || trackVisible(t, T))) { t.color = c; changed = true; }
+  if (changed) saveProject();
+  redrawFollow();
+}
+const areaColorInput = (n) => {
+  const i = el('input', { type: 'color', value: areaColor(n), title: 'Farbe von Raum ' + areaLetter(n), class: 'swatch-pick' });
+  i.addEventListener('change', () => setAreaColor(n, i.value));
+  return i;
+};
+// Leiste oben im Bild für das Raum-Werkzeug (wenn gerade nichts verfolgt wird)
+function renderAreaBar(bar, n, T) {
+  const L = 'Raum ' + areaLetter(n);
+  const mine = pendingArea(n);
+  if (F.pending.length) {
+    const need = 3 - mine.length;
+    bar.append(el('span', { html: `<b>${L}:</b> ${mine.length} ${mine.length === 1 ? 'Ecke' : 'Ecken'}${need > 0 ? ` – noch ${need} antippen` : ' – weitere antippen oder starten'}` }), areaColorInput(n));
+    if (mine.length) bar.append(el('button', { class: 'btn small', text: '↶ Letzte Ecke', title: 'Letzte Ecke wieder wegnehmen', onclick: (e) => { e.stopPropagation(); removePending(mine[mine.length - 1].tr); } }));
+    if (mine.length >= 3) bar.append(el('button', { class: 'btn small', text: '📌 Nur hier zeigen', title: 'Als feste Zeichnung an dieser Stelle speichern, ohne mitzulaufen', onclick: (e) => { e.stopPropagation(); areaToDrawing(n); } }));
+    if (startable().length) bar.append(el('button', { class: 'btn small primary', text: '▶ Mitlaufen lassen', title: 'Abspielen – die Fläche läuft mit den Spielern mit', onclick: (e) => { e.stopPropagation(); startFollow(); } }));
+    return;
+  }
+  bar.append(el('span', { html: video.paused ? `<b>${L}:</b> 3 bis 8 Spieler (oder Punkte auf dem Eis) antippen` : `<b>${L}:</b> Video anhalten, dann Spieler antippen` }), areaColorInput(n));
+  // schon gespeicherte Räume an dieser Stelle
+  const seen = new Set();
+  for (const t of tracksFor(S.videoId)) {
+    if (!t.area || seen.has(t.area) || !trackVisible(t, T)) continue;
+    seen.add(t.area);
+    const members = () => tracksFor(S.videoId).filter((x) => x.area === t.area);
+    bar.append(el('span', { class: 'ft', style: { borderLeftColor: t.color } }, [
+      el('b', { text: 'Raum ' + areaLetter(t.areaNo) }),
+      el('button', { class: 'btn small', text: '▶ Weiter', title: 'Ab hier weiter mitlaufen lassen', onclick: (e) => {
+        e.stopPropagation(); pause();
+        const now = video.currentTime;
+        pushUndo();
+        for (const x of members()) if (trackVisible(x, now)) { const c = trackAt(x, now); F.pending.push({ tr: x, p: { x: c.x, y: c.y }, box: null, cont: true }); }
+        F.pendT = now;
+        startFollow();
+      } }),
+      el('button', { class: 'btn small', text: '✕', title: 'Diesen Raum löschen', onclick: (e) => {
+        e.stopPropagation(); pushUndo();
+        S.project.tracks = S.project.tracks.filter((x) => x.area !== t.area);
+        saveProject(); redrawFollow();
+      } })
+    ]));
+  }
+}
+// Was kann starten? Ein Raum erst ab 3 Ecken
+const startable = () => F.pending.filter((q) => !q.tr.area || F.pending.filter((x) => x.tr.area === q.tr.area).length >= 3);
+
 // Gewählte, noch nicht gestartete Spieler verwerfen
 function clearPending() {
   for (const q of F.pending) if (!q.cont) S.project.tracks = S.project.tracks.filter((x) => x !== q.tr);
@@ -1027,6 +1168,11 @@ function startFollow() {
   if (F.running || !F.pending.length) return;
   pause();
   const T = video.currentTime;
+  if (Math.abs(T - F.pendT) <= 0.02) {
+    const ok = startable();
+    if (!ok.length) { toast('Ein Raum braucht mindestens 3 Ecken.'); return; }
+    for (const q of F.pending.filter((x) => !ok.includes(x))) removePending(q.tr);
+  }
   if (Math.abs(T - F.pendT) > 0.02) { clearPending(); toast('Das Video wurde verschoben – bitte die Spieler neu antippen.'); return; }
   if (!F.tracker) F.tracker = new Tracker(video);
   const camOn = (S.settings.follow || {}).cam !== false;
@@ -1038,7 +1184,7 @@ function startFollow() {
       const cam = q.cont ? trackAt(tr, T) : null;
       if (q.cont) trimTrack(tr, T); else tr.pts = [];
       tr.cam = camOn;
-      const pt = F.tracker.place(tr.id, q.p, q.box, cam);
+      const pt = F.tracker.place(tr.id, q.p, q.box, cam, false, !!tr.area);
       tr.pts.push({ t: T, x: pt.x, y: pt.y, cx: pt.cx, cy: pt.cy });
       items.push(tr);
     }
@@ -1072,7 +1218,7 @@ function correctFollow(p, box) {
   const T = video.currentTime;
   const cam = trackAt(tr, T) || { cx: 0, cy: 0 };
   trimTrack(tr, T);
-  const pt = F.tracker.place(tr.id, p, box, cam);
+  const pt = F.tracker.place(tr.id, p, box, cam, false, !!tr.area);
   tr.pts.push({ t: T, x: pt.x, y: pt.y, cx: pt.cx, cy: pt.cy });
   F.lost.delete(tr.id);
   F.sel = null;
@@ -1109,7 +1255,7 @@ function followStep(t) {
     if (!r) continue;
     tr.pts.push({ t, x: r.x, y: r.y, cx: r.cx, cy: r.cy });
     if (r.lost) {
-      tr.pts.splice(Math.max(1, tr.pts.length - 5)); // die letzten Bilder waren nur geschätzt
+      tr.pts.splice(Math.max(1, tr.pts.length - Math.max(1, r.miss || 0))); // die letzten Bilder waren nur geschätzt
       F.lost.add(tr.id);
       nowLost.push(tr);
     }
@@ -1183,9 +1329,13 @@ function finishFollow() {
   const items = F.items;
   F.items = [];
   if (S.project) {
-    const kept = items.filter((tr) => tr.pts.length >= 3);
+    let kept = items.filter((tr) => tr.pts.length >= 3);
+    // Raum mit weniger als 3 übrigen Ecken ist keine Fläche mehr
+    kept = kept.filter((tr) => !tr.area || kept.filter((x) => x.area === tr.area).length >= 3);
     S.project.tracks = S.project.tracks.filter((x) => !items.includes(x) || kept.includes(x));
-    if (kept.length === 1) toast(`Laufweg „${esc(followLabel(kept[0]))}“ gespeichert.`, 2500);
+    const rooms = new Set(kept.filter((t) => t.area).map((t) => t.area)).size;
+    if (rooms) toast(rooms > 1 ? `${rooms} Räume gespeichert.` : 'Raum gespeichert.', 2500);
+    else if (kept.length === 1) toast(`Laufweg „${esc(followLabel(kept[0]))}“ gespeichert.`, 2500);
     else if (kept.length > 1) toast(`${kept.length} Laufwege gespeichert.`, 2500);
     saveProject();
   }
@@ -1194,15 +1344,15 @@ function finishFollow() {
 
 function renderFollowBar() {
   const bar = $('#followBar');
-  const show = drawer.tool === 'follow' && S.view === 'analyse';
+  const show = (FOLLOW_TOOLS.includes(drawer.tool) || F.running) && S.view === 'analyse';
   bar.classList.toggle('hidden', !show);
   if (!show) { F.lastBar = ''; return; }
   const T = video.currentTime;
   const vis = F.running || F.pending.length ? [] : tracksFor(S.videoId).filter((t) => trackVisible(t, T));
   const sig = (t) => t.id + t.style + t.color + (t.num || '') + (t.name || '');
-  const key = F.running ? 'r' + F.items.map(sig).join(',') + '|' + [...F.lost].join(',') + '|' + F.sel
+  const key = drawer.tool + '|' + (F.running ? 'r' + F.items.map(sig).join(',') + '|' + [...F.lost].join(',') + '|' + F.sel
     : F.pending.length ? 'p' + F.pending.map((q) => sig(q.tr)).join(',')
-      : 'i' + (video.paused ? 'p' : '') + vis.map(sig).join(',');
+      : 'i' + (video.paused ? 'p' : '') + vis.map(sig).join(','));
   if (key === F.lastBar) return;
   F.lastBar = key;
   bar.textContent = '';
@@ -1235,12 +1385,14 @@ function renderFollowBar() {
     return;
   }
 
+  if (areaNo()) { renderAreaBar(bar, areaNo(), T); return; }
+
   if (F.pending.length) {
     bar.append(el('span', { text: `${F.pending.length} Spieler gewählt – weitere antippen oder starten` }));
     for (const q of F.pending) {
       bar.append(chip(q.tr, {
         title: 'Name, Nummer, Farbe ändern',
-        onclick: (e) => { e.stopPropagation(); editFollow(q.tr); },
+        onclick: (e) => { e.stopPropagation(); if (!q.tr.area) editFollow(q.tr); },
         buttons: [xBtn('Nicht verfolgen', () => removePending(q.tr))]
       }));
     }
@@ -1250,6 +1402,7 @@ function renderFollowBar() {
 
   bar.append(el('span', { text: vis.length ? 'Spieler antippen – oder ein Kreuz, um ab hier weiter zu verfolgen' : (video.paused ? 'Spieler antippen (oder Rahmen um ihn ziehen) – auch mehrere' : 'Video anhalten, dann Spieler antippen') }));
   for (const t of vis) {
+    if (t.area) continue;
     bar.append(chip(t, {
       title: 'Name, Nummer, Farbe ändern',
       onclick: (e) => { e.stopPropagation(); editFollow(t); },
@@ -2005,7 +2158,7 @@ function tick() {
   lastT = video.currentTime || 0;
 
   if (S.view === 'present' || S.view === 'analyse') renderTracks();
-  if (S.view === 'analyse') { updateResumeBtn(); if (drawer.tool === 'follow') renderFollowBar(); }
+  if (S.view === 'analyse') { updateResumeBtn(); if (FOLLOW_TOOLS.includes(drawer.tool)) renderFollowBar(); }
   if (S.view === 'present') updateDrawingDisplay();
   if (S.view === 'analyse') {
     updateDrawingDisplay();
@@ -2079,7 +2232,7 @@ window.addEventListener('keydown', (e) => {
       if (drawer.selected >= 0 && drawer.deleteSelected()) break;
       deleteSelectedClip();
       break;
-    case 'Escape': setTool('none'); break;
+    case 'Escape': if (F.pending.length) clearPending(); setTool('none'); break;
     default: {
       const kl = e.key.toLowerCase();
       if (kl === 'i') setClipStart();
@@ -2117,6 +2270,8 @@ $('#btnHelp').addEventListener('click', async () => {
     ['✂ Zuschneiden', 'Gelbe Griffe am Bildstreifen an Spielbeginn und -ende ziehen (Warm-up, Ehrung weg). „✂ Bereich entfernen“: Startmarker, Endmarker, Cut – z. B. für Werbung, Wiederholungen oder Pausen. Original bleibt unverändert'],
     ['✨ Auto-Tag', 'TAGGO taggt selbst: offensiv/defensiv, Bullys, Tore. Heim = dunkles, Auswärts = helles Trikot. 📋 Anzeigetafel markieren (Tore Heim, Tore Gast, Spieluhr) macht Tore und Bullys genau. ✨-Filter zeigt nur diese Clips, 🗑 löscht alle angezeigten (Strg+Z = zurück). „Vor-/Nachlauf …“ beim Clip ändert alle Clips dieses Tags'],
     ['Follow ⌖', 'Video anhalten, Spieler antippen (oder Rahmen ziehen), Nummer/Farbe wählen. Mehrere: „+ Weiterer Spieler“, dann Verfolgen starten (Enter). Kreuz daneben = Spieler oben wählen und antippen. Esc = fertig'],
+    ['Raum A / Raum B', 'Video anhalten, 3 bis 8 Spieler antippen: TAGGO zeigt die Fläche dazwischen. „▶ Mitlaufen lassen“ (oder Leertaste): die Fläche bewegt sich mit den Spielern. Punkte auf leerem Eis bleiben liegen. „📌 Nur hier zeigen“ = feste Zeichnung. Farbe oben in der Leiste'],
+    ['Skelett 🦴', 'Person im Bild antippen = auswählen, noch einmal antippen = abwählen. Oder einen Rahmen um sie ziehen'],
     ['Panel-Tasten', 'Jeder Tag-Button kann eine eigene Taste haben (Tag-Panels → Bearbeiten). Panel-Tasten haben Vorrang.']
   ];
   openModal(el('div', {}, [
@@ -2531,6 +2686,7 @@ async function start() {
     if (api.licenseGate) await api.licenseGate();
   }
   S.settings = (await api.loadSettings()) || {};
+  paintAreaTools();
   applyTheme();
   S.holdDraw = S.settings.holdDraw !== false;
   S.holdSecs = S.settings.holdSecs ?? 3;

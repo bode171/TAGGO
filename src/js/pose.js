@@ -214,7 +214,7 @@ const visL = (p) => p && p.v > 0.15 && p.x > -0.1 && p.x < 1.1 && p.y > -0.1 && 
 
 // Nur die größte Person (der Torwart steht vorne, Trainer und andere hinten sind kleiner)
 // Plausibel? Schultern und Hüfte erkannt, Hüfte unter den Schultern, Kopf über den Schultern
-function plausible(lm) {
+export function plausible(lm) {
   const ok = (j) => lm[j] && lm[j].v > 0.5;
   if (!ok(11) || !ok(12) || !(ok(23) || ok(24))) return false;
   const shY = (lm[11].y + lm[12].y) / 2, hipY = ok(23) && ok(24) ? (lm[23].y + lm[24].y) / 2 : (ok(23) ? lm[23] : lm[24]).y;

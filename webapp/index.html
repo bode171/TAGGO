@@ -13,8 +13,8 @@
   <link rel="icon" type="image/png" href="icon-192.png">
   <title>TAGGO</title>
   <meta name="claude:search" content="TAGGO is a video analysis app for ice hockey coaches, like Dartfish: tag scenes while a game video plays, draw and add text on the video, review clips sorted by tag, present them beside a large video, compare two videos side by side and see statistics. Dark or light look, works on tablet, phone and computer.">
-  <link rel="stylesheet" href="styles.css?v=mxp81hd3">
-  <link rel="stylesheet" href="web.css?v=mxp81hd3">
+  <link rel="stylesheet" href="styles.css?v=my76r8my">
+  <link rel="stylesheet" href="web.css?v=my76r8my">
 </head>
 <body>
   <header class="topbar">
@@ -64,9 +64,11 @@
             <button data-tool="free" title="Freihand">✎</button>
             <button data-tool="ellipse" title="Kreis / Ellipse">◯</button>
             <button data-tool="rect" title="Rechteck">▭</button>
-            <button data-tool="spot" title="Spotlight-Kegel auf Spieler">✦</button>
+            <button data-tool="spot" title="Spotlight-Kegel auf Spieler" class="svg-tool"><svg viewBox="0 0 24 24"><path d="M10.2 2.5 H13.8 L20 17.5 A8 3.2 0 0 1 4 17.5 Z" fill="currentColor" fill-opacity=".35"/><path d="M10.2 2.5 L4 17.5 M13.8 2.5 L20 17.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><ellipse cx="12" cy="17.8" rx="8" ry="3.2" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></button>
             <button data-tool="text" title="Textfeld (Klick ins Video = neu, Klick auf ein Textfeld = bearbeiten)">T</button>
             <button data-tool="follow" class="follow-tool" title="Follow: Spieler antippen – TAGGO verfolgt ihn und zeichnet seinen Laufweg">⌖</button>
+            <button data-tool="area1" class="svg-tool" title="Raum A: 3 bis 8 Spieler antippen – die Fläche dazwischen wird gezeigt und läuft beim Abspielen mit"><svg viewBox="0 0 24 24"><path d="M7 5 L18 7 L21 18 L3 19 Z" fill="var(--area1)" fill-opacity=".45" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><g fill="var(--area1)" stroke="currentColor"><circle cx="7" cy="5" r="2"/><circle cx="18" cy="7" r="2"/><circle cx="21" cy="18" r="2"/><circle cx="3" cy="19" r="2"/></g><text x="12" y="16.5" text-anchor="middle" font-size="10" font-weight="800" fill="currentColor">A</text></svg></button>
+            <button data-tool="area2" class="svg-tool" title="Raum B: 3 bis 8 Spieler antippen – die Fläche dazwischen wird gezeigt und läuft beim Abspielen mit"><svg viewBox="0 0 24 24"><path d="M7 5 L18 7 L21 18 L3 19 Z" fill="var(--area2)" fill-opacity=".45" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><g fill="var(--area2)" stroke="currentColor"><circle cx="7" cy="5" r="2"/><circle cx="18" cy="7" r="2"/><circle cx="21" cy="18" r="2"/><circle cx="3" cy="19" r="2"/></g><text x="12" y="16.5" text-anchor="middle" font-size="10" font-weight="800" fill="currentColor">B</text></svg></button>
             <div class="sep"></div>
             <div class="swatches" id="swatches"></div>
             <select id="drawWidth" title="Strichstärke">
@@ -288,10 +290,10 @@
   <div class="modal-back hidden" id="modalBack"><div class="modal" id="modal"></div></div>
   <div class="toast hidden" id="toast"></div>
 
-  <script src="js/lizenz-web.js?v=mxp81hd3"></script>
+  <script src="js/lizenz-web.js?v=my76r8my"></script>
 
-  <script src="js/web-api.js?v=mxp81hd3"></script>
+  <script src="js/web-api.js?v=my76r8my"></script>
 
-  <script type="module" src="js/app.js?v=mxp81hd3"></script>
+  <script type="module" src="js/app.js?v=my76r8my"></script>
 </body>
 </html>

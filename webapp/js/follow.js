@@ -5,6 +5,8 @@
 // Beim Zeichnen werden ältere Punkte um die seither erfolgte Kamerabewegung verschoben,
 // damit die Spur auch bei schwenkender Kamera auf dem Eis „liegen bleibt“.
 
+import { drawArea, areaOrder } from './draw.js';
+
 const REF_H = 720;
 export const TAIL_SECS = 2.5;
 // So lange bleibt der ganze Weg nach dem Ende der Verfolgung noch stehen
@@ -119,8 +121,27 @@ function drawMarker(ctx, x, y, k, color, name, running, num) {
 export function drawTracks(ctx, tracks, T, rect, running = null) {
   const k = rect.h / REF_H;
   const isRunning = (id) => !!running && running.has(id);
+  // Räume: Spuren mit gleichem tr.area sind die Ecken einer Fläche, die mit den Spielern mitläuft
+  const areas = new Map();
   for (const tr of tracks || []) {
-    if (!trackVisible(tr, T) && !isRunning(tr.id)) continue;
+    if (!tr.area || !(trackVisible(tr, T) || isRunning(tr.id))) continue;
+    const c = trackAt(tr, T);
+    if (!c) continue;
+    if (!areas.has(tr.area)) areas.set(tr.area, []);
+    areas.get(tr.area).push({ x: c.x, y: c.y, tr });
+  }
+  for (const list of areas.values()) {
+    const xy = areaOrder(list, rect.w / rect.h).map((p) => ({ x: rect.x + p.x * rect.w, y: rect.y + p.y * rect.h, tr: p.tr }));
+    drawArea(ctx, xy, list[0].tr.color, k, list[0].tr.w || 5);
+    // während des Verfolgens: Ecken beschriften (A1, A2 …), damit man sie in der Leiste wiederfindet
+    ctx.save();
+    ctx.font = `700 ${Math.max(10, 15 * k)}px "Segoe UI", system-ui, sans-serif`; ctx.textAlign = 'center';
+    ctx.lineWidth = Math.max(2, 3 * k); ctx.strokeStyle = 'rgba(0,0,0,0.8)'; ctx.fillStyle = '#fff';
+    for (const q of xy) if (isRunning(q.tr.id)) { ctx.strokeText(q.tr.name, q.x, q.y - 12 * k); ctx.fillText(q.tr.name, q.x, q.y - 12 * k); }
+    ctx.restore();
+  }
+  for (const tr of tracks || []) {
+    if (tr.area || (!trackVisible(tr, T) && !isRunning(tr.id))) continue;
     const cur = trackAt(tr, T);
     if (!cur) continue;
     const pts = tr.pts;
@@ -166,7 +187,7 @@ export function drawTracks(ctx, tracks, T, rect, running = null) {
 export function hitTrack(tracks, T, p, tol = 0.035) {
   let best = null, bd = tol;
   for (const tr of tracks || []) {
-    if (!trackVisible(tr, T)) continue;
+    if (tr.area || !trackVisible(tr, T)) continue;
     const c = trackAt(tr, T);
     const d = Math.hypot(c.x - p.x, (c.y - p.y) * 0.5625);
     if (d < bd) { bd = d; best = tr; }
@@ -186,6 +207,23 @@ export function trimTrack(tr, T) {
 // Spieler: je Spieler ein Vorlagenvergleich (Farbe), Suche um die vorhergesagte Position.
 // Mehrere Spieler werden im selben Durchlauf verfolgt.
 const WW = 640;
+const CB = 12;          // Farbstufen je Kanal für das Farb-Gedächtnis
+const LOST_AFTER = 12;  // so viele Bilder wird ein verdeckter Spieler noch gesucht, bevor er als verloren gilt
+
+// Farbhäufigkeiten weich verteilen (Nachbarfarben zählen mit)
+function softHist(h, n) {
+  const B = CB;
+  const q = new Float32Array(h.length);
+  for (let r = 0; r < B; r++) for (let gg = 0; gg < B; gg++) for (let b = 0; b < B; b++) {
+    const v = h[(r * B + gg) * B + b]; if (!v) continue;
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) {
+      const R = r + i, G = gg + j, K = b + k;
+      if (R < 0 || G < 0 || K < 0 || R >= B || G >= B || K >= B) continue;
+      q[(R * B + G) * B + K] += v / n / (1 + 2 * (i * i + j * j + k * k));
+    }
+  }
+  return q;
+}
 
 export class Tracker {
   constructor(video) {
@@ -323,7 +361,8 @@ export class Tracker {
 
   // Spieler hinzufügen bzw. neu setzen (Korrektur). p = Position 0..1, box = Rahmengröße 0..1 (optional),
   // cam = Kamera-Summe der Spur an dieser Stelle (damit eine fortgesetzte Spur nahtlos weitergeht)
-  place(id, p, box, cam, keepTemplate = false) {
+  // ice = true: liegt der Punkt auf leerem Eis, bleibt er dort liegen (bewegt sich nur mit der Kamera)
+  place(id, p, box, cam, keepTemplate = false, ice = false) {
     this._dims();
     const fr = this.fr = this._frame();
     const W = this.W, H = this.H;
@@ -345,14 +384,140 @@ export class Tracker {
         g.wt[y * g.pw + x] = Math.exp(-(dx * dx + dy * dy) * 1.6);
       }
     }
+    if (!(old && keepTemplate)) { this._learn(g, fr); g.ice = ice && this._plain(g, fr); }
     g.vx = 0; g.vy = 0;
     g.avg = null;
     g.lostCount = 0;
+    g.miss = 0;
     // Ausgabe-Kamera = Basis der Spur + Bewegung seit Start des Durchlaufs
     g.base = { cx: (cam ? cam.cx : 0) - this.acc.cx, cy: (cam ? cam.cy : 0) - this.acc.cy };
     this.targets.set(id, g);
     if (this.camOn) this.prev = this._small(fr);
     return { x: p.x, y: p.y, cx: g.base.cx + this.acc.cx, cy: g.base.cy + this.acc.cy };
+  }
+
+  // Leeres Eis? (kaum Helligkeitsunterschiede rund um den Punkt)
+  _plain(g, fr) {
+    const W = this.W, H = this.H, d = fr.d;
+    let n = 0, s = 0, q = 0;
+    for (let y = Math.max(0, Math.round(g.y - g.ph * 0.4)); y < Math.min(H, g.y + g.ph * 0.4); y++) for (let x = Math.max(0, Math.round(g.x - g.pw * 0.4)); x < Math.min(W, g.x + g.pw * 0.4); x++) {
+      const o = (y * W + x) * 4, v = d[o] * 0.3 + d[o + 1] * 0.59 + d[o + 2] * 0.11;
+      n++; s += v; q += v * v;
+    }
+    return n > 0 && Math.sqrt(Math.max(0, q / n - (s / n) ** 2)) < 13;
+  }
+
+  // Farben des Spielers merken: welche Farben kommen bei ihm vor, aber kaum in der Umgebung (Eis, Bande)?
+  // g.lik = je Farbe 0..1, wie sehr sie zum Spieler gehört; g.c0 = Wert am Spieler selbst.
+  // Bleibt bis zur nächsten Korrektur unverändert – so merkt TAGGO, wenn das Kreuz auf Eis oder Bande gerutscht ist.
+  _learn(g, fr) {
+    const W = this.W, H = this.H, d = fr.d, B = CB;
+    const fg = new Float32Array(B * B * B), bg = new Float32Array(B * B * B);
+    const hw = g.pw / 2, hh = g.ph / 2;
+    let nf = 0, nb = 0;
+    const add = (h, o, w) => { h[((d[o] * B) >> 8) * B * B + ((d[o + 1] * B) >> 8) * B + ((d[o + 2] * B) >> 8)] += w; };
+    for (let y = 0; y < H; y += 1) for (let x = 0; x < W; x += 1) {
+      const dx = (x - g.x) / hw, dy = (y - g.y) / hh, r = dx * dx + dy * dy;
+      const o = (y * W + x) * 4;
+      if (r < 0.55) { add(fg, o, 1); nf++; }
+      else if (r > 2.2 && r < 14) { add(bg, o, 1); nb++; }               // direkte Umgebung
+      else if (r >= 14 && !(x & 3) && !(y & 3)) { add(bg, o, 1); nb++; }  // übriges Bild
+    }
+    g.F = softHist(fg, Math.max(1, nf)); g.B = softHist(bg, Math.max(1, nb));
+    this._mix(g);
+    this._likMap(g, fr, g.x, g.y, 4 + g.pw);
+    let c = 0, m = 0;
+    for (let i = 0; i < g.F.length; i++) { c += g.F[i] * g.lik[i]; m += g.F[i]; }
+    g.c0 = Math.max(0.12, c / m);
+    // Farben heben sich kaum ab (z. B. weißer Helm auf Eis): dann nur nach dem Bildmuster gehen
+    g.useColor = g.c0 > 0.16;
+    g.hist = this._hist(g, fr, g.x, g.y);
+    // ab hier gilt „nur noch Bande“; stehen beim Antippen schon gleiche Farben daneben (Mitspieler), großzügiger
+    const s0 = Math.min(this._color(g, g.x - g.pw * 1.05, g.y), this._color(g, g.x + g.pw * 1.05, g.y)) / Math.max(0.02, this._color(g, g.x, g.y));
+    g.sideMax = Math.max(0.62, Math.min(1.2, s0 * 1.3));
+  }
+
+  _mix(g) {
+    const F = g.F, B = g.B;
+    if (!g.lik) g.lik = new Float32Array(F.length);
+    for (let i = 0; i < F.length; i++) g.lik[i] = Math.max(0, 2 * F[i] / (F[i] + B[i] + 0.004) - 1); // mehrdeutige Farben (Eis) zählen nicht
+  }
+
+  // Umgebung laufend mitlernen: kommt der Spieler an eine Bande in ähnlicher Farbe, zählt diese Farbe weniger
+  _learnAround(g, fr) {
+    const W = this.W, H = this.H, d = fr.d, B = CB, h = new Float32Array(B * B * B);
+    const hw = g.pw / 2, hh = g.ph / 2;
+    let n = 0;
+    for (let y = Math.max(0, Math.round(g.y - hh * 3)); y < Math.min(H, g.y + hh * 3); y += 2) for (let x = Math.max(0, Math.round(g.x - hw * 3.4)); x < Math.min(W, g.x + hw * 3.4); x += 2) {
+      const dx = (x - g.x) / hw, dy = (y - g.y) / hh;
+      if (dx * dx + dy * dy < 2.6) continue;
+      const o = (y * W + x) * 4;
+      h[((d[o] * B) >> 8) * B * B + ((d[o + 1] * B) >> 8) * B + ((d[o + 2] * B) >> 8)]++; n++;
+    }
+    if (n < 50) return;
+    const q = softHist(h, n);
+    for (let i = 0; i < q.length; i++) g.B[i] = g.B[i] * 0.96 + q[i] * 0.04;
+    this._mix(g);
+    this._likMap(g, fr, g.x, g.y, 2);
+    // Vergleichswert: so gut passt der Spieler jetzt zu seinen Farben (nie höher als nötig, langsam)
+    let c = 0, m = 0;
+    for (let i = 0; i < q.length; i++) { c += g.F[i] * g.lik[i]; m += g.F[i]; }
+    g.c0 = Math.max(0.12, c / m);
+  }
+
+  // Grobe Farbmischung im inneren Bereich (4 Stufen je Kanal, weich verteilt)
+  _hist(g, fr, cx, cy) {
+    const W = this.W, H = this.H, d = fr.d, h = new Float32Array(64);
+    const hw = g.pw * 0.36, hh = g.ph * 0.42;
+    let n = 0;
+    const p = [0, 0, 0], f = [0, 0, 0];
+    for (let y = Math.max(0, Math.round(cy - hh)); y < Math.min(H, cy + hh); y++) for (let x = Math.max(0, Math.round(cx - hw)); x < Math.min(W, cx + hw); x++) {
+      const o = (y * W + x) * 4;
+      for (let c = 0; c < 3; c++) { const v = Math.min(2.999, d[o + c] / 72); p[c] = v | 0; f[c] = v - p[c]; }
+      for (let k = 0; k < 8; k++) {
+        const a = k & 1, b = (k >> 1) & 1, e = k >> 2;
+        h[(p[0] + a) * 16 + (p[1] + b) * 4 + p[2] + e] += (a ? f[0] : 1 - f[0]) * (b ? f[1] : 1 - f[1]) * (e ? f[2] : 1 - f[2]);
+      }
+      n++;
+    }
+    if (n) for (let i = 0; i < 64; i++) h[i] /= n;
+    return h;
+  }
+  // Ähnlichkeit der Farbmischung mit der beim Antippen (0..1)
+  _simil(g, fr, cx, cy) {
+    const h = this._hist(g, fr, cx, cy);
+    let s = 0;
+    for (let i = 0; i < 64; i++) s += Math.sqrt(h[i] * g.hist[i]);
+    return s;
+  }
+
+  // Farb-Karte rund um (cx, cy) als Summentabelle (R = Suchbereich in Pixeln)
+  _likMap(g, fr, cx, cy, R) {
+    const W = this.W, H = this.H, d = fr.d, B = CB, lik = g.lik;
+    const x0 = Math.floor(cx - R - g.pw / 2 - 4), y0 = Math.floor(cy - R - g.ph / 2 - 4);
+    const w = Math.ceil(2 * R + g.pw + 9), h = Math.ceil(2 * R + g.ph + 9);
+    const S = new Float32Array((w + 1) * (h + 1));
+    for (let y = 0; y < h; y++) {
+      let row = 0; const yy = y0 + y, i1 = (y + 1) * (w + 1), i0 = y * (w + 1);
+      for (let x = 0; x < w; x++) {
+        const xx = x0 + x;
+        if (yy >= 0 && yy < H && xx >= 0 && xx < W) {
+          const o = (yy * W + xx) * 4;
+          row += lik[((d[o] * B) >> 8) * B * B + ((d[o + 1] * B) >> 8) * B + ((d[o + 2] * B) >> 8)];
+        }
+        S[i1 + x + 1] = S[i0 + x + 1] + row;
+      }
+    }
+    g.map = { S, x0, y0, w, h };
+  }
+
+  // Wie sehr passen die Farben an (cx, cy) zum Spieler? (Mittelwert im inneren Bereich, 0..1)
+  _color(g, cx, cy) {
+    const m = g.map, hw = g.pw * 0.3, hh = g.ph * 0.35;
+    const a = Math.max(0, Math.min(m.w, Math.round(cx - hw) - m.x0)), b = Math.max(0, Math.min(m.w, Math.round(cx + hw) - m.x0));
+    const c = Math.max(0, Math.min(m.h, Math.round(cy - hh) - m.y0)), e = Math.max(0, Math.min(m.h, Math.round(cy + hh) - m.y0));
+    const n = (b - a) * (e - c), w = m.w + 1, S = m.S;
+    return n > 0 ? (S[e * w + b] - S[c * w + b] - S[e * w + a] + S[c * w + a]) / n : 0;
   }
 
   remove(id) { this.targets.delete(id); }
@@ -411,6 +576,11 @@ export class Tracker {
         g.x = Math.max(0, Math.min(W - 1, g.x + camDx)); g.y = Math.max(0, Math.min(H - 1, g.y + camDy));
         continue;
       }
+      if (g.ice) {
+        g.x += camDx; g.y += camDy;   // darf auch aus dem Bild wandern und wiederkommen
+        out[g.id] = { x: g.x / W, y: g.y / H, cx: g.base.cx + this.acc.cx, cy: g.base.cy + this.acc.cy, score: 0, miss: 0, lost: false };
+        continue;
+      }
       out[g.id] = this._track(g, fr, camDx, camDy, gap);
     }
     return out;
@@ -420,10 +590,25 @@ export class Tracker {
   _track(g, fr, camDx, camDy, gap) {
     const W = this.W, H = this.H;
     const px = g.x + camDx + g.vx * gap, py = g.y + camDy + g.vy * gap;
-    const R = Math.min(90, Math.max(14, Math.round(Math.max(g.pw, g.ph) * 0.7), Math.round(6 + 5 * gap)));
+    let R = Math.max(14, Math.round(Math.max(g.pw, g.ph) * 0.7), Math.round(6 + 5 * gap));
+    R = Math.min(90, R + Math.min(30, g.miss * 3));   // verdeckt: Suchbereich wächst langsam
+    const col = g.useColor, c0 = g.c0 || 1;
+    // Wie aussagekräftig ist die Farbe gerade? (gelber Spieler vor gelber Bande: kaum – dann zählt das Bildmuster)
+    const conf = Math.max(0, Math.min(1, (c0 - 0.1) / 0.2));
+    if (col) this._likMap(g, fr, px, py, R + 3 + g.pw);
+    // Eine Bande geht links und rechts in derselben Farbe weiter, ein Spieler nicht
+    const sideAt = (x, y, c) => Math.min(this._color(g, x - g.pw * 1.05, y), this._color(g, x + g.pw * 1.05, y)) / Math.max(0.02, c);
+    // Strafe, wenn die Farben nicht zum Spieler passen
+    const pen = (x, y) => {
+      if (!col) return 0;
+      const c = this._color(g, x, y);
+      return conf * (Math.max(0, 1 - c / c0) * 32 + Math.max(0, Math.min(1, sideAt(x, y, c)) - g.sideMax + 0.1) * 30);
+    };
     let best = 999, bx = px, by = py;
     for (let dy = -R; dy <= R; dy += 2) for (let dx = -R; dx <= R; dx += 2) {
-      const s = this._score(g, fr, px + dx, py + dy, 2) + Math.hypot(dx, dy) * 0.04;
+      const e = pen(px + dx, py + dy) + Math.hypot(dx, dy) * 0.05;
+      if (e >= best || e > 28) continue;               // kann nicht mehr besser werden
+      const s = this._score(g, fr, px + dx, py + dy, 2) + e;
       if (s < best) { best = s; bx = px + dx; by = py + dy; }
     }
     const cx0 = bx, cy0 = by;
@@ -431,31 +616,41 @@ export class Tracker {
     let bestP = 9999;
     for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
       const s = this._score(g, fr, cx0 + dx, cy0 + dy, 1);
-      const sp = s + Math.hypot(cx0 + dx - px, cy0 + dy - py) * 0.04;
+      const sp = s + pen(cx0 + dx, cy0 + dy) + Math.hypot(cx0 + dx - px, cy0 + dy - py) * 0.05;
       if (sp < bestP) { bestP = sp; best = s; bx = cx0 + dx; by = cy0 + dy; }
     }
     bx = Math.max(0, Math.min(W - 1, bx)); by = Math.max(0, Math.min(H - 1, by));
-    // 3) Vertrauen prüfen
+    // 3) Vertrauen prüfen: Bildmuster und Farben müssen passen
     if (g.avg === null) g.avg = Math.max(best, 6);
-    const lostNow = best > Math.max(45, g.avg * 3);
-    if (lostNow) g.lostCount++; else g.lostCount = 0;
-    if (!lostNow) {
+    const fit = col ? this._color(g, bx, by) / c0 : 1;
+    const sim = col ? this._simil(g, fr, bx, by) : 1;
+    const side = col ? sideAt(bx, by, this._color(g, bx, by)) : 0;
+    const bad = best > Math.max(45, g.avg * 3) || (conf > 0.4 && fit < (g.miss ? 0.5 : 0.35)) || sim < (g.miss ? 0.82 : 0.74) || (conf > 0.4 && side > g.sideMax);
+    if (!bad) {
       const ox = g.x + camDx, oy = g.y + camDy;
-      g.vx = g.vx * 0.5 + (bx - ox) / gap * 0.5;
-      g.vy = g.vy * 0.5 + (by - oy) / gap * 0.5;
+      if (g.miss) { g.vx = 0; g.vy = 0; } else {
+        g.vx = g.vx * 0.5 + (bx - ox) / gap * 0.5;
+        g.vy = g.vy * 0.5 + (by - oy) / gap * 0.5;
+      }
       g.x = bx; g.y = by;
+      g.lostCount = 0; g.miss = 0;
+      if (col) this._learnAround(g, fr);
       g.avg = g.avg * 0.9 + best * 0.1;
-      // Vorlage langsam anpassen (Spieler dreht sich, wird größer/kleiner)
-      if (best < g.avg * 1.4) {
+      // Vorlage langsam anpassen (Spieler dreht sich, wird größer/kleiner) – nur wenn die Farben sicher passen
+      if (best < g.avg * 1.4 && fit > 0.6) {
         const np = this._patch(g, fr, bx, by);
         for (let i = 0; i < np.length; i++) g.tpl[i] = g.tpl[i] * 0.88 + np[i] * 0.12;
       }
     } else {
-      // kurz unsicher: mit der Vorhersage weiter, nach mehreren Bildern = verloren
+      // unsicher (verdeckt, aus dem Bild): mit der Vorhersage weiter und weiter suchen
+      g.miss++;
+      g.lostCount += Math.max(1, Math.min(4, Math.round(gap)));
+      const ex = g.pw * 0.5, ey = g.ph * 0.4;
+      if (px < ex || py < ey || px >= W - ex || py >= H - ey) g.lostCount += 3;   // am Bildrand: aus dem Bild gefahren
       g.x = Math.max(0, Math.min(W - 1, px)); g.y = Math.max(0, Math.min(H - 1, py));
-      g.vx *= 0.6; g.vy *= 0.6;
-      if (gap > 1) g.lostCount += Math.min(3, Math.floor(gap / 3)); // lange unsicher = schneller „verloren“
+      g.vx *= 0.8; g.vy *= 0.8;
     }
-    return { x: g.x / W, y: g.y / H, cx: g.base.cx + this.acc.cx, cy: g.base.cy + this.acc.cy, score: best, lost: g.lostCount >= 5 };
+    // miss = so viele Schritte ist die Position schon nur geschätzt
+    return { x: g.x / W, y: g.y / H, cx: g.base.cx + this.acc.cx, cy: g.base.cy + this.acc.cy, score: best, fit, sim, side, miss: g.miss, lost: g.lostCount >= LOST_AFTER };
   }
 }

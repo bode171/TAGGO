@@ -2,6 +2,8 @@
 // Formen werden relativ zum Videobild gespeichert (0..1), Strichstärken relativ zu 720 px Bildhöhe.
 
 const REF_H = 720;
+// Werkzeuge, bei denen Spieler im Video angetippt werden (Follow, Raum A, Raum B)
+export const FOLLOW_TOOLS = ['follow', 'area1', 'area2'];
 
 export function videoRect(video, boxW, boxH) {
   const vw = video.videoWidth || 16, vh = video.videoHeight || 9;
@@ -193,6 +195,10 @@ export function drawShapes(ctx, shapes, rect, selectedIndex = -1) {
         });
         break;
       }
+      case 'area': {
+        drawArea(ctx, s.pts.map((p) => ({ x: X(p), y: Y(p) })), s.color, k, s.w, s.dash);
+        break;
+      }
       case 'spot': {
         // Transparenter Lichtkegel von oben auf den Spieler + Ring am Boden
         const cx = (X(a) + X(b)) / 2, cy = (Y(a) + Y(b)) / 2;
@@ -245,6 +251,7 @@ export function drawShapes(ctx, shapes, rect, selectedIndex = -1) {
 function shapeHandles(s) {
   const [a, b] = s.pts;
   if (s.type === 'line' || s.type === 'arrow') return [{ x: a.x, y: a.y, kind: 'p0' }, { x: b.x, y: b.y, kind: 'p1' }];
+  if (s.type === 'area') return s.pts.map((p, i) => ({ x: p.x, y: p.y, kind: 'p' + i }));
   let x1, y1, x2, y2;
   if (s.type === 'text') { const bb = shapeBox(s); ({ x1, y1, x2, y2 } = bb); }
   else if (s.type === 'rect' || s.type === 'ellipse' || s.type === 'spot') { x1 = Math.min(a.x, b.x); x2 = Math.max(a.x, b.x); y1 = Math.min(a.y, b.y); y2 = Math.max(a.y, b.y); }
@@ -264,6 +271,41 @@ function shapeBox(s) {
   }
   if (s.type === 'spot') { y1 = 0; }
   return { x1, y1, x2, y2 };
+}
+
+// Punkte rund um ihre Mitte ordnen: die Fläche überschlägt sich nie, egal in welcher Reihenfolge getippt wurde
+export function areaOrder(pts, aspect = 16 / 9) {
+  if (pts.length < 4) return pts.slice();
+  const cx = pts.reduce((s, p) => s + p.x, 0) / pts.length, cy = pts.reduce((s, p) => s + p.y, 0) / pts.length;
+  return pts.map((p) => [Math.atan2(p.y - cy, (p.x - cx) * aspect), p]).sort((a, b) => a[0] - b[0]).map((q) => q[1]);
+}
+
+// Raum: durchsichtige, leicht schraffierte Fläche. xy = Ecken in Pixeln (geordnet), k = Maßstab (Bildhöhe / 720)
+export function drawArea(ctx, xy, color, k, w = 5, dash = false) {
+  if (!xy.length) return;
+  ctx.save();
+  ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  const path = () => { ctx.beginPath(); xy.forEach((q, j) => (j ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y))); if (xy.length > 2) ctx.closePath(); };
+  if (xy.length > 2) {
+    ctx.save();
+    path(); ctx.fillStyle = hexToRgba(color, 0.2); ctx.fill(); ctx.clip();
+    // Schraffur
+    const x1 = Math.min(...xy.map((q) => q.x)), x2 = Math.max(...xy.map((q) => q.x)), y1 = Math.min(...xy.map((q) => q.y)), y2 = Math.max(...xy.map((q) => q.y));
+    const gap = Math.max(5, 16 * k), h = y2 - y1;
+    ctx.strokeStyle = hexToRgba(color, 0.32); ctx.lineWidth = Math.max(1, 2 * k);
+    ctx.beginPath();
+    for (let x = Math.floor((x1 - h) / gap) * gap; x < x2; x += gap) { ctx.moveTo(x, y2); ctx.lineTo(x + h, y1); }
+    ctx.stroke();
+    ctx.restore();
+  }
+  ctx.shadowColor = 'rgba(0,0,0,0.55)'; ctx.shadowBlur = 3 * k;
+  ctx.strokeStyle = hexToRgba(color, 0.95); ctx.lineWidth = Math.max(1.5, w * 0.7 * k);
+  if (dash) ctx.setLineDash([ctx.lineWidth * 2.5, ctx.lineWidth * 2]);
+  path(); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = color;
+  for (const q of xy) { ctx.beginPath(); ctx.arc(q.x, q.y, Math.max(3, 6 * k), 0, Math.PI * 2); ctx.fill(); }
+  ctx.restore();
 }
 
 export class Drawer {
@@ -370,6 +412,7 @@ export class Drawer {
       if (s.type === 'text') { const bb = shapeBox(s); hit = p.x >= bb.x1 && p.x <= bb.x2 && p.y >= bb.y1 && p.y <= bb.y2; }
       else if (s.type === 'line' || s.type === 'arrow') hit = dSeg(a, b) < tol;
       else if (s.type === 'free') { for (let j = 1; j < s.pts.length && !hit; j++) hit = dSeg(s.pts[j - 1], s.pts[j]) < tol; }
+      else if (s.type === 'area') { for (let j = 0; j < s.pts.length && !hit; j++) hit = dSeg(s.pts[j], s.pts[(j + 1) % s.pts.length]) < tol; }
       else if (s.type === 'rect') {
         const x1 = Math.min(a.x, b.x), x2 = Math.max(a.x, b.x), y1 = Math.min(a.y, b.y), y2 = Math.max(a.y, b.y);
         hit = [[{ x: x1, y: y1 }, { x: x2, y: y1 }], [{ x: x2, y: y1 }, { x: x2, y: y2 }], [{ x: x2, y: y2 }, { x: x1, y: y2 }], [{ x: x1, y: y2 }, { x: x1, y: y1 }]].some(([u, v]) => dSeg(u, v) < tol);
@@ -394,8 +437,7 @@ export class Drawer {
   // Größe ändern: Ecke bzw. Ende an Punkt p ziehen
   _resize(s, kind, p) {
     const [a, b] = s.pts;
-    if (kind === 'p0') { a.x = p.x; a.y = p.y; return; }
-    if (kind === 'p1') { b.x = p.x; b.y = p.y; return; }
+    if (kind[0] === 'p') { const q = s.pts[+kind.slice(1)]; if (q) { q.x = p.x; q.y = p.y; } return; }
     const west = kind[1] === 'w', north = kind[0] === 'n';
     if (s.type === 'text') {
       // nur die Breite: der Text bricht um, die Höhe ergibt sich aus den Zeilen
@@ -498,7 +540,7 @@ export class Drawer {
       if (this.tool === 'none' || e.button !== 0) return;
       if (!this.video.videoWidth) return;
       const p = this._pt(e);
-      if (this.tool === 'follow') {
+      if (FOLLOW_TOOLS.includes(this.tool)) {
         this.drag = { mode: 'follow', a: p, b: { ...p } };
         cv.setPointerCapture(e.pointerId);
         return;
@@ -620,7 +662,7 @@ export class Drawer {
     cv.addEventListener('pointercancel', end);
     // Doppelklick auf ein Textfeld (Auswahl-Werkzeug) = Text bearbeiten
     cv.addEventListener('dblclick', async (e) => {
-      if (this.tool === 'none' || this.tool === 'follow' || this.tool === 'text') return;
+      if (this.tool === 'none' || FOLLOW_TOOLS.includes(this.tool) || this.tool === 'text') return;
       const p = this._pt(e), i = this.tool === 'select' ? this._hit(p) : this._hitExact(p);
       if (i >= 0 && this.shapes[i].type === 'text') { this.onBegin(); await this.editText(i); }
     });

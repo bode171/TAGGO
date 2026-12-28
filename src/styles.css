@@ -96,6 +96,9 @@ main { height: calc(100% - 52px); position: relative; }
 .stage-empty .big { font-size: 46px; }
 .stage-msg { color: #e8edf3; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); background: rgba(10,12,16,.92); border: 1px solid var(--orange); padding: 16px 20px; border-radius: var(--radius); max-width: 480px; text-align: center; }
 /* Follow (Spieler verfolgen) */
+:root { --area1: #ff7a1a; --area2: #00d2ff; }
+.draw-tools .svg-tool { display: inline-flex; align-items: center; justify-content: center; padding: 0; flex: none; }
+.draw-tools .svg-tool svg { width: 24px; height: 24px; display: block; pointer-events: none; }
 .draw-tools .follow-tool { font-size: 20px; }
 .follow-bar { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); z-index: 5; display: flex; align-items: center; flex-wrap: wrap; justify-content: center; gap: 6px;
   max-width: calc(100% - 20px); background: rgba(10,12,16,.86); color: #e8edf3; border: 1px solid #3a4250; border-radius: 8px; padding: 6px 10px; font-size: 13px; box-shadow: 0 6px 20px rgba(0,0,0,.4); }

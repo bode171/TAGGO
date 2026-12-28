@@ -115,6 +115,8 @@ Auch sie startet nur mit einem Key – derselbe Keygen, dieselben Keys, ebenfall
   Schwenkt die Kamera, wird das ausgeglichen, damit die Spur auf dem Eis bleibt (bei fester Kamera im Fenster ausschalten).
   Nachträglich: Spieler oben in der Leiste anklicken = Nummer, Name, Farbe ändern oder löschen. Ein vorhandenes Kreuz im Bild
   antippen = ab dieser Stelle weiter verfolgen. Laufwege sind auch in Präsentation und Video-Export zu sehen.
+- **Raum A / Raum B (Fläche zwischen Spielern):** Video anhalten, Werkzeug wählen und 3 bis 8 Spieler antippen. TAGGO zeigt die Fläche dazwischen, durchsichtig und leicht schraffiert.
+  **▶ Mitlaufen lassen** (oder Abspielen): die Fläche bewegt sich mit den Spielern. Ecken auf leerem Eis bleiben dort liegen. **📌 Nur hier zeigen** speichert die Fläche als feste Zeichnung. Zwei Räume mit eigener, wählbarer Farbe; beide können gleichzeitig laufen.
 - **Rücksprung-Marker (↩):** Wer beim Taggen zwischendurch einen Clip anschaut, landet mit **R** oder dem grünen Knopf **↩ 25:43** wieder an der Stelle, wo er war.
   TAGGO merkt sich die Stelle automatisch, sobald ein Clip angeklickt wird. Mit 📍 (Umschalt + R) lässt sich der Marker auch selbst setzen.
   Der Marker ist in der Zeitleiste grün zu sehen und bleibt im Projekt gespeichert.
@@ -131,7 +133,7 @@ Auch sie startet nur mit einem Key – derselbe Keygen, dieselben Keys, ebenfall
 - **🦴 Skelett (Frontansicht, z. B. Torwart):** Gelenke werden erkannt und mit Linien verbunden (links blau, rechts orange).
   **🥅 Torwart** zeigt dazu Kopf (Kreis), Schultern (Linie), Handschuhe (Kästen) und Schienen (lange Rahmen).
   **Handschuhe** / **Schultern**: gestrichelte Linie – grün = gerade, gelb = etwas schief, rot = schief. **Spuren** zeigt den Bewegungsablauf
-  von Händen und Füßen der letzten 3 Sekunden. **▭ Torwart markieren**: einen Rahmen um den Torwart ziehen, dann Kopf, Fanghand und Stockhand antippen (jeweils überspringbar). TAGGO verfolgt Rahmen, Kopf und Handschuhe und sucht das Skelett nur im Rahmen – andere Spieler und Trainer werden nicht beachtet. Ist TAGGO unsicher, zeigt es lieber nichts als etwas Falsches.
+  von Händen und Füßen der letzten 3 Sekunden. **Person auswählen:** einfach antippen (oder einen Rahmen um sie ziehen), noch einmal antippen oder „✕ Abwählen“ = abwählen. **▭ Torwart markieren**: einen Rahmen um den Torwart ziehen, dann Kopf, Fanghand und Stockhand antippen (jeweils überspringbar). TAGGO verfolgt Rahmen, Kopf und Handschuhe und sucht das Skelett nur im Rahmen – andere Spieler und Trainer werden nicht beachtet. Ist TAGGO unsicher, zeigt es lieber nichts als etwas Falsches.
   **📌 Als Zeichnung** speichert das Skelett an dieser Stelle – es wird präsentiert und exportiert.
   Läuft ohne Internet auf dem Gerät (MediaPipe, genaues Modell). Bei starkem Gegenlicht oder von der Seite ungenauer.
 - **Torwart:** Panel **„Torwart“** mit Parade, Gegentor, Rebound, Puck festgehalten, Torwart spielt Puck, Hinter dem Tor, Breakout und
