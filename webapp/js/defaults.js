@@ -1,5 +1,5 @@
 // Vorgefertigte Tag-Panels (lassen sich im Programm frei ändern)
-import { uid } from './util.js';
+import { uid } from './util.js?v=my7pbrlx';
 
 function btn(label, color, key, lead, lag, mode = 'fix') {
   return { id: uid('b'), label, color, key, lead, lag, mode };

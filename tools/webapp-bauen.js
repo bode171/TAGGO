@@ -23,11 +23,17 @@ const copy = (from, to) => fs.copyFileSync(from, path.join(OUT, to));
 copy(path.join(SRC, 'styles.css'), 'styles.css');
 copy(path.join(SRC, 'icon.png'), 'icon.png');
 for (const f of fs.readdirSync(path.join(SRC, 'js'))) if (f.endsWith('.js')) copy(path.join(SRC, 'js', f), path.join('js', f));
+// auch die Teile untereinander mit Stand laden, sonst mischt der Browser nach einem Update alte und neue Dateien
+for (const f of fs.readdirSync(path.join(OUT, 'js'))) {
+  const p = path.join(OUT, 'js', f);
+  fs.writeFileSync(p, fs.readFileSync(p, 'utf8').replace(/(from ')(\.\/[\w-]+\.js)(')/g, '$1$2?v=' + bust + '$3'));
+}
 // fremde Bausteine (Skelett-Erkennung: MediaPipe + Modell)
 fs.cpSync(path.join(SRC, 'vendor'), path.join(OUT, 'vendor'), { recursive: true });
 
 // Web-Teile
-fs.writeFileSync(path.join(OUT, 'js', 'web-api.js'), fs.readFileSync(path.join(WEB, 'web-api.js'), 'utf8').replace('__VERSION__', version + ' · Stand ' + stand));
+fs.writeFileSync(path.join(OUT, 'js', 'web-api.js'), fs.readFileSync(path.join(WEB, 'web-api.js'), 'utf8').replace('__VERSION__', version + ' · Stand ' + stand).replace('__BUILD__', bust));
+fs.writeFileSync(path.join(OUT, 'version.json'), JSON.stringify({ version, build: bust }));
 copy(path.join(WEB, 'web.css'), 'web.css');
 copy(path.join(WEB, 'lizenz-web.js'), path.join('js', 'lizenz-web.js'));
 for (const f of fs.readdirSync(path.join(WEB, 'icons'))) copy(path.join(WEB, 'icons', f), f);

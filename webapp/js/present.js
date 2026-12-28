@@ -1,6 +1,6 @@
 // Präsentation: links eine gut lesbare Liste aller Clips (nach Tags geordnet), rechts das Video so groß wie möglich.
 // Benutzt denselben Videoplayer wie die Analyse (Zeichnungen, Anhalten an Zeichnungen, Playlist).
-import { $, el, fmtTime, fmtDur, textOn } from './util.js';
+import { $, el, fmtTime, fmtDur, textOn } from './util.js?v=my7pbrlx';
 
 export function initPresent(ctx) {
   const { S, video } = ctx;

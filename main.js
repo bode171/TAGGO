@@ -8,6 +8,7 @@ const os = require('os');
 const { spawn } = require('child_process');
 const { Readable } = require('stream');
 const { createLicense, blocklistReader } = require('./lizenz');
+const { findUpdate } = require('./update');
 
 // Eigene Protokolle:
 //  rpapp://   liefert die Oberfläche aus (nötig, damit die Programm-Module geladen werden dürfen)
@@ -588,6 +589,10 @@ ipcMain.handle('report:pdf', async (e, { html, defaultName, landscape }) => {
   return r.filePath;
 });
 ipcMain.handle('app:info', () => ({ version: app.getVersion(), ffmpeg: !!(FFMPEG && fs.existsSync(FFMPEG)), dataDir: dataDir() }));
+// Neue Version? Der Knopf öffnet nur die Download-Adresse, die hier geprüft wurde
+let update = null;
+ipcMain.handle('app:update', async () => { update = (await findUpdate(app.getVersion())) || update; return update && { version: update.version }; });
+ipcMain.handle('app:updateGet', () => { if (update) shell.openExternal(update.url); return !!update; });
 ipcMain.handle('app:openDataDir', () => { shell.openPath(dataDir()); return true; });
 ipcMain.handle('dialog:confirm', async (e, { message, detail, buttons }) => {
   const r = await dialog.showMessageBox(win, {

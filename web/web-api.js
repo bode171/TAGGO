@@ -4,6 +4,7 @@
 (function () {
   'use strict';
   var WEB_VERSION = '__VERSION__';
+  var WEB_BUILD = '__BUILD__';
 
   // ---------------------------------------------------------------- Speicher (IndexedDB)
   var dbp = null, mem = { kv: {}, videos: {} }, noDb = false;
@@ -499,6 +500,13 @@
     savePng: function (o) { return offerFile(safeName(o.defaultName) + '.png', dataUrlToBlob(o.dataUrl)); },
     savePdf: function (o) { return offerFile(safeName(o.defaultName) + '.html', new Blob([o.html], { type: 'text/html' })); },
     info: function () { return Promise.resolve({ version: WEB_VERSION, ffmpeg: true, dataDir: 'Browser-Speicher dieses Geräts', web: true }); },
+    // neue Fassung online? (version.json entsteht beim Bauen der Web-App)
+    update: function () {
+      return fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (j) { return j && j.build && j.build !== WEB_BUILD ? { version: String(j.version), build: String(j.build) } : null; })
+        .catch(function () { return null; });
+    },
+    updateGet: function (u) { location.replace(location.pathname + '?neu=' + encodeURIComponent(u.build)); return Promise.resolve(true); },
     openDataDir: function () { return Promise.resolve(true); },
     confirm: function (o) {
       return dialog(o.message || '', o.detail || '', o.buttons || ['OK', 'Abbrechen']).then(function (r) { return r.index; });

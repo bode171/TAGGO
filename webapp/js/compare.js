@@ -1,5 +1,5 @@
 // Vergleich: zwei Videos/Clips nebeneinander, synchron, Einzelbild-Schritte
-import { $, $$, el, fmtTime, clamp } from './util.js';
+import { $, $$, el, fmtTime, clamp } from './util.js?v=my7pbrlx';
 
 export function initCompare(ctx) {
   const { S, api } = ctx;

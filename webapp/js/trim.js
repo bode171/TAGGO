@@ -2,7 +2,7 @@
 // (Werbung, Wiederholungen, Pausen) ausblenden.
 // Die Originaldatei bleibt unverändert. Gespeichert werden nur die weggeschnittenen Bereiche (video.cuts = [{s, e}]).
 // Beim Abspielen springt TAGGO darüber, die Zeitleiste zeigt sie abgedunkelt, Auto-Tag sieht sie sich nicht an.
-import { el, fmtTime, clamp } from './util.js';
+import { el, fmtTime, clamp } from './util.js?v=my7pbrlx';
 
 // ------------------------------------------------------------------ Helfer (auch ohne Browser nutzbar)
 export function normCuts(cuts, dur) {

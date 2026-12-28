@@ -16,7 +16,7 @@
 //
 // Die Rechnungen (analyze…) sind reine Funktionen ohne Browser – sie lassen sich in Node testen.
 
-import { sizeOf } from './scoreboard.js';
+import { sizeOf } from './scoreboard.js?v=my7pbrlx';
 
 export const FW = 160, FH = 90;      // Größe der Analysebilder
 export const STEP = 0.4;             // Abstand der Analysebilder in Sekunden

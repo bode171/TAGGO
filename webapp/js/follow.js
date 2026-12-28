@@ -5,7 +5,7 @@
 // Beim Zeichnen werden ältere Punkte um die seither erfolgte Kamerabewegung verschoben,
 // damit die Spur auch bei schwenkender Kamera auf dem Eis „liegen bleibt“.
 
-import { drawArea, areaOrder } from './draw.js';
+import { drawArea, areaOrder } from './draw.js?v=my7pbrlx';
 
 const REF_H = 720;
 export const TAIL_SECS = 2.5;

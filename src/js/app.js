@@ -2276,6 +2276,36 @@ function navClip(dir) {
   selectEvent(evs[i].id, true);
 }
 
+// ------------------------------------------------------------------ Neue Version
+let newVersion = null;
+async function lookUpdate() {
+  const u = await api.update();
+  if (!u) return;
+  newVersion = u;
+  const b = $('#btnUpdate');
+  b.textContent = WEB ? '⟳ Neue Version laden' : `⬇ Neue Version ${u.version}`;
+  b.title = 'Es gibt eine neue Version von TAGGO';
+  b.classList.remove('hidden');
+}
+$('#btnUpdate').addEventListener('click', async () => {
+  if (WEB) { pause(); await saveProjectNow(); api.updateGet(newVersion); return; }
+  openModal(el('div', {}, [
+    el('h2', { text: `Neue Version ${newVersion.version}` }),
+    el('p', { html: '1. <b>Herunterladen</b> anklicken, die Datei wird im Browser geladen.<br>2. <b>TAGGO schließen.</b><br>3. Die geladene Datei öffnen und installieren.' }),
+    el('p', { class: 'muted', text: 'Projekte und Lizenz-Key bleiben erhalten.' }),
+    el('div', { class: 'actions' }, [
+      el('button', { class: 'btn', text: 'Später', onclick: closeModal }),
+      el('button', { class: 'btn primary', text: '⬇ Herunterladen', onclick: async () => { await saveProjectNow(); await api.updateGet(); closeModal(); toast('Der Download startet im Browser. Danach TAGGO schließen und die Datei öffnen.', 9000); } })
+    ])
+  ]));
+});
+// beim Start und dann alle 3 Stunden; Tablet zusätzlich beim Zurückkommen in die App
+function watchUpdate() {
+  lookUpdate();
+  setInterval(lookUpdate, 3 * 3600 * 1000);
+  if (WEB) document.addEventListener('visibilitychange', () => { if (!document.hidden) lookUpdate(); });
+}
+
 // ------------------------------------------------------------------ Hilfe
 $('#btnHelp').addEventListener('click', async () => {
   const info = await api.info();
@@ -2738,6 +2768,7 @@ async function start() {
   if (!p) p = newProjectObj('Mein erstes Projekt');
   await openProject(p);
   requestAnimationFrame(tick);
+  watchUpdate();
 
   // Hinweis kurz vor Ablauf der Lizenz
   const lic = await api.licenseStatus();

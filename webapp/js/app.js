@@ -1,18 +1,18 @@
 // TAGGO – Hauptlogik der Oberfläche
-import { $, $$, uid, esc, fmtTime, fmtDur, debounce, clamp, el, textOn, PALETTE, keyLabel, deepClone } from './util.js';
-import { defaultPanels, goaliePanel } from './defaults.js';
-import { loadPose, poseReady, detectPose, drawPose, addTrail, poseToShapes, resetPose, detectInBox, poseBox, smoothPose, goalieParts, plausible } from './pose.js';
-import { Drawer, drawShapes, videoRect, FOLLOW_TOOLS, areaOrder } from './draw.js';
-import { Tracker, drawTracks, trackVisible, trackAt, hitTrack, trimTrack, trackEnd } from './follow.js';
-import { Timeline } from './timeline.js';
-import { initCompare } from './compare.js';
-import { initStats, buildCsv, buildReportHtml } from './stats.js';
-import { initPanelEditor } from './panels.js';
-import { initPresent } from './present.js';
-import { createAnalyzer, evaluate, grabFrames, sampleColor, STEP } from './autotag.js';
-import { evaluateBoard, TAP_W, TAP_H } from './scoreboard.js';
-import { openTrimEditor, cutAt, keptRanges, normCuts } from './trim.js';
-import { ensureNos, openPicker } from './pick.js';
+import { $, $$, uid, esc, fmtTime, fmtDur, debounce, clamp, el, textOn, PALETTE, keyLabel, deepClone } from './util.js?v=my7pbrlx';
+import { defaultPanels, goaliePanel } from './defaults.js?v=my7pbrlx';
+import { loadPose, poseReady, detectPose, drawPose, addTrail, poseToShapes, resetPose, detectInBox, poseBox, smoothPose, goalieParts, plausible } from './pose.js?v=my7pbrlx';
+import { Drawer, drawShapes, videoRect, FOLLOW_TOOLS, areaOrder } from './draw.js?v=my7pbrlx';
+import { Tracker, drawTracks, trackVisible, trackAt, hitTrack, trimTrack, trackEnd } from './follow.js?v=my7pbrlx';
+import { Timeline } from './timeline.js?v=my7pbrlx';
+import { initCompare } from './compare.js?v=my7pbrlx';
+import { initStats, buildCsv, buildReportHtml } from './stats.js?v=my7pbrlx';
+import { initPanelEditor } from './panels.js?v=my7pbrlx';
+import { initPresent } from './present.js?v=my7pbrlx';
+import { createAnalyzer, evaluate, grabFrames, sampleColor, STEP } from './autotag.js?v=my7pbrlx';
+import { evaluateBoard, TAP_W, TAP_H } from './scoreboard.js?v=my7pbrlx';
+import { openTrimEditor, cutAt, keptRanges, normCuts } from './trim.js?v=my7pbrlx';
+import { ensureNos, openPicker } from './pick.js?v=my7pbrlx';
 
 const api = window.rp;
 const WEB = !!api.web; // true = läuft als Web-App (iPad/Android), nicht als Windows-Programm
@@ -2276,6 +2276,36 @@ function navClip(dir) {
   selectEvent(evs[i].id, true);
 }
 
+// ------------------------------------------------------------------ Neue Version
+let newVersion = null;
+async function lookUpdate() {
+  const u = await api.update();
+  if (!u) return;
+  newVersion = u;
+  const b = $('#btnUpdate');
+  b.textContent = WEB ? '⟳ Neue Version laden' : `⬇ Neue Version ${u.version}`;
+  b.title = 'Es gibt eine neue Version von TAGGO';
+  b.classList.remove('hidden');
+}
+$('#btnUpdate').addEventListener('click', async () => {
+  if (WEB) { pause(); await saveProjectNow(); api.updateGet(newVersion); return; }
+  openModal(el('div', {}, [
+    el('h2', { text: `Neue Version ${newVersion.version}` }),
+    el('p', { html: '1. <b>Herunterladen</b> anklicken, die Datei wird im Browser geladen.<br>2. <b>TAGGO schließen.</b><br>3. Die geladene Datei öffnen und installieren.' }),
+    el('p', { class: 'muted', text: 'Projekte und Lizenz-Key bleiben erhalten.' }),
+    el('div', { class: 'actions' }, [
+      el('button', { class: 'btn', text: 'Später', onclick: closeModal }),
+      el('button', { class: 'btn primary', text: '⬇ Herunterladen', onclick: async () => { await saveProjectNow(); await api.updateGet(); closeModal(); toast('Der Download startet im Browser. Danach TAGGO schließen und die Datei öffnen.', 9000); } })
+    ])
+  ]));
+});
+// beim Start und dann alle 3 Stunden; Tablet zusätzlich beim Zurückkommen in die App
+function watchUpdate() {
+  lookUpdate();
+  setInterval(lookUpdate, 3 * 3600 * 1000);
+  if (WEB) document.addEventListener('visibilitychange', () => { if (!document.hidden) lookUpdate(); });
+}
+
 // ------------------------------------------------------------------ Hilfe
 $('#btnHelp').addEventListener('click', async () => {
   const info = await api.info();
@@ -2738,6 +2768,7 @@ async function start() {
   if (!p) p = newProjectObj('Mein erstes Projekt');
   await openProject(p);
   requestAnimationFrame(tick);
+  watchUpdate();
 
   // Hinweis kurz vor Ablauf der Lizenz
   const lic = await api.licenseStatus();

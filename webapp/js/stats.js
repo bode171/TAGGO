@@ -1,5 +1,5 @@
 // Statistik, CSV- und PDF-Export
-import { $, esc, el, fmtTime, fmtDur, todayStr } from './util.js';
+import { $, esc, el, fmtTime, fmtDur, todayStr } from './util.js?v=my7pbrlx';
 
 function countBy(evs, fn) {
   const m = new Map();

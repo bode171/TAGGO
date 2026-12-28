@@ -1,5 +1,5 @@
 // Editor für Tag-Panels (Buttons, Farben, Tasten, Zeiten, Zusatz-Gruppen)
-import { $, el, uid, deepClone, PALETTE, textOn, keyLabel } from './util.js';
+import { $, el, uid, deepClone, PALETTE, textOn, keyLabel } from './util.js?v=my7pbrlx';
 
 const RESERVED = [' ', 'i', 'o', 'm', 'l', '[', ']'];
 

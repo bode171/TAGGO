@@ -27,6 +27,8 @@ contextBridge.exposeInMainWorld('rp', {
   savePng: call('file:savePng'),
   savePdf: call('report:pdf'),
   info: call('app:info'),
+  update: call('app:update'),
+  updateGet: call('app:updateGet'),
   openDataDir: call('app:openDataDir'),
   confirm: call('dialog:confirm'),
   licenseStatus: call('license:status'),

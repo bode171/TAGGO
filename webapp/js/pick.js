@@ -1,6 +1,6 @@
 // TAGGO – Clips frei auswählen: per Nummer („2, 3, 5, 11, 104-107“), per Häkchen oder „Alle Clips von …“
 // (z. B. alle Tore oder alle Clips mit Zusatz „Spieler: #4“). Daraus wird ein Video, einzelne Dateien oder eine Playlist.
-import { el, fmtTime, fmtDur } from './util.js';
+import { el, fmtTime, fmtDur } from './util.js?v=my7pbrlx';
 
 // ------------------------------------------------------------------ Helfer (auch ohne Browser nutzbar)
 // Jeder Clip bekommt eine feste Nummer, die sich beim Löschen anderer Clips nicht ändert.
